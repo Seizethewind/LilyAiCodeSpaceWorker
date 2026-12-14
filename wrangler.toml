@@ -1,0 +1,17 @@
+#:schema node_modules/wrangler/config-schema.json
+name = "bolt"
+main = "./worker.ts"
+compatibility_flags = ["nodejs_compat"]
+compatibility_date = "2024-09-23"
+
+[assets]
+directory = "./build/client"
+binding = "ASSETS"
+
+[[durable_objects.bindings]]
+name = "WORKSPACE_BRIDGE"
+class_name = "WorkspaceBridgeDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorkspaceBridgeDO"]

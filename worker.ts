@@ -1,0 +1,259 @@
+import { createRequestHandler, type ServerBuild } from '@remix-run/cloudflare';
+import { verifySessionFromRequest } from './app/lib/.server/workspace/auth';
+
+// @ts-ignore - generated during `npm run build`
+import * as serverBuild from './build/server';
+
+const handleRequest = createRequestHandler(serverBuild as unknown as ServerBuild);
+
+interface PendingRpc {
+  resolve: (value: { ok: boolean; data?: unknown; error?: string; status?: number }) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export class WorkspaceBridgeDO {
+  #state: DurableObjectState;
+  #socket: WebSocket | null = null;
+  #pending = new Map<string, PendingRpc>();
+  #revokedEpoch: number | null = null;
+  #lastSeen: number | null = null;
+  #terminalBuffer = '';
+
+  constructor(state: DurableObjectState) {
+    this.#state = state;
+  }
+
+  async #getEpoch(): Promise<number> {
+    if (this.#revokedEpoch === null) {
+      this.#revokedEpoch = (await this.#state.storage.get<number>('revokedEpoch')) ?? 0;
+    }
+
+    return this.#revokedEpoch;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+
+    if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+
+      if (this.#socket) {
+        try {
+          this.#socket.close(1000, 'Replaced by new browser session');
+        } catch {
+          // ignore close errors on stale socket
+        }
+      }
+
+      server.accept();
+      this.#socket = server;
+      this.#lastSeen = Date.now();
+
+      server.addEventListener('message', (event: MessageEvent) => {
+        this.#lastSeen = Date.now();
+
+        if (typeof event.data !== 'string') {
+          return;
+        }
+
+        try {
+          const msg = JSON.parse(event.data) as {
+            type?: string;
+            requestId?: string;
+            ok?: boolean;
+            data?: unknown;
+            error?: string;
+            chunk?: string;
+          };
+
+          if (msg.type === 'ping') {
+            server.send(JSON.stringify({ type: 'pong' }));
+            return;
+          }
+
+          if (msg.type === 'terminal_chunk' && typeof msg.chunk === 'string') {
+            this.#terminalBuffer = (this.#terminalBuffer + msg.chunk).slice(-65536);
+            return;
+          }
+
+          if (msg.type === 'rpc_result' && msg.requestId) {
+            const pending = this.#pending.get(msg.requestId);
+
+            if (pending) {
+              clearTimeout(pending.timer);
+              this.#pending.delete(msg.requestId);
+              pending.resolve({
+                ok: Boolean(msg.ok),
+                data: msg.data,
+                error: msg.error,
+                status: msg.ok ? 200 : 400,
+              });
+            }
+          }
+        } catch {
+          // ignore malformed messages
+        }
+      });
+
+      const cleanupSocket = () => {
+        if (this.#socket === server) {
+          this.#socket = null;
+
+          for (const [reqId, pending] of this.#pending.entries()) {
+            clearTimeout(pending.timer);
+            pending.resolve({ ok: false, status: 503, error: 'Workspace browser disconnected.' });
+            this.#pending.delete(reqId);
+          }
+        }
+      };
+
+      server.addEventListener('close', cleanupSocket);
+      server.addEventListener('error', cleanupSocket);
+
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (url.pathname === '/status' && request.method === 'GET') {
+      const revokedEpoch = await this.#getEpoch();
+
+      return new Response(
+        JSON.stringify({
+          connected: Boolean(this.#socket && this.#socket.readyState === WebSocket.OPEN),
+          revokedEpoch,
+          lastSeen: this.#lastSeen,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    if (url.pathname === '/terminal' && request.method === 'GET') {
+      return new Response(JSON.stringify({ output: this.#terminalBuffer }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.pathname === '/revoke' && request.method === 'POST') {
+      const body = await request.json<{ closeSession?: boolean }>().catch(() => ({ closeSession: false }));
+      const nextEpoch = (await this.#getEpoch()) + 1;
+      this.#revokedEpoch = nextEpoch;
+      await this.#state.storage.put('revokedEpoch', nextEpoch);
+
+      if (body.closeSession && this.#socket) {
+        try {
+          this.#socket.close(4001, 'Workspace session revoked');
+        } catch {
+          // ignore
+        }
+
+        this.#socket = null;
+      }
+
+      return new Response(JSON.stringify({ revokedEpoch: nextEpoch }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (url.pathname === '/command' && request.method === 'POST') {
+      const body = await request.json<{
+        epoch?: number;
+        action?: string;
+        payload?: unknown;
+        timeoutMs?: number;
+      }>();
+
+      const revokedEpoch = await this.#getEpoch();
+
+      if (typeof body.epoch === 'number' && body.epoch < revokedEpoch) {
+        return new Response(JSON.stringify({ ok: false, error: 'Token has been revoked.' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (!this.#socket || this.#socket.readyState !== WebSocket.OPEN) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            error: 'Workspace browser session is offline. Keep the Bolt workspace tab open to receive commands.',
+          }),
+          { status: 503, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      const requestId = crypto.randomUUID();
+      const timeoutMs = Math.min(Math.max(body.timeoutMs ?? 30000, 1000), 120000);
+
+      const result = await new Promise<{ ok: boolean; data?: unknown; error?: string; status?: number }>((resolve) => {
+        const timer = setTimeout(() => {
+          this.#pending.delete(requestId);
+          resolve({ ok: false, status: 504, error: `Workspace command '${body.action}' timed out.` });
+        }, timeoutMs);
+
+        this.#pending.set(requestId, { resolve, timer });
+        this.#socket?.send(
+          JSON.stringify({
+            type: 'rpc',
+            requestId,
+            action: body.action,
+            payload: body.payload,
+          }),
+        );
+      });
+
+      return new Response(JSON.stringify({ ok: result.ok, data: result.data, error: result.error }), {
+        status: result.status ?? (result.ok ? 200 : 400),
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    return new Response('Not found', { status: 404 });
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+
+      if (
+        url.pathname === '/api/workspace/bridge' &&
+        request.headers.get('Upgrade')?.toLowerCase() === 'websocket' &&
+        env.WORKSPACE_BRIDGE
+      ) {
+        const session = await verifySessionFromRequest(request, env);
+
+        if (!session) {
+          return new Response('Unauthorized', { status: 401 });
+        }
+
+        const stub = env.WORKSPACE_BRIDGE.get(env.WORKSPACE_BRIDGE.idFromName(session.workspaceId));
+        const statusRes = await stub.fetch('https://bridge.internal/status');
+        const statusData = (await statusRes.json()) as { revokedEpoch?: number };
+
+        if (session.epoch < (statusData.revokedEpoch ?? 0)) {
+          return new Response('Session revoked', { status: 401 });
+        }
+
+        return stub.fetch(request);
+      }
+
+      const loadContext = {
+        cloudflare: {
+          env,
+          ctx,
+          cf: request.cf,
+          caches,
+        },
+      };
+
+      return await handleRequest(request, loadContext as unknown as Parameters<typeof handleRequest>[1]);
+    } catch (error) {
+      console.error('Worker request error:', error);
+
+      return new Response('An unexpected error occurred', { status: 500 });
+    }
+  },
+} satisfies ExportedHandler<Env>;

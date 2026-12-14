@@ -7,6 +7,7 @@ import { cssTransition, toast, ToastContainer } from 'react-toastify';
 import { useMessageParser, usePromptEnhancer, useShortcuts, useSnapScroll } from '~/lib/hooks';
 import { useChatHistory } from '~/lib/persistence';
 import { chatStore } from '~/lib/stores/chat';
+import { useIsMobileViewport } from '~/lib/stores/ui';
 import { setPromptDispatcher } from '~/lib/stores/workspaceBridge';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { fileModificationsToHTML } from '~/utils/diff';
@@ -53,6 +54,7 @@ export function Chat() {
           return undefined;
         }}
         position="bottom-right"
+        className="max-sm:!bottom-[calc(5.25rem+env(safe-area-inset-bottom))] max-sm:!left-3 max-sm:!right-3 max-sm:!w-auto"
         pauseOnFocusLoss
         transition={toastAnimation}
       />
@@ -91,7 +93,8 @@ export const ChatImpl = memo(({ initialMessages, storeMessageHistory }: ChatProp
   const { enhancingPrompt, promptEnhanced, enhancePrompt, resetEnhancer } = usePromptEnhancer();
   const { parsedMessages, parseMessages } = useMessageParser();
 
-  const TEXTAREA_MAX_HEIGHT = chatStarted ? 400 : 200;
+  const isMobileViewport = useIsMobileViewport();
+  const TEXTAREA_MAX_HEIGHT = isMobileViewport ? 140 : chatStarted ? 400 : 200;
 
   useEffect(() => {
     chatStore.setKey('started', initialMessages.length > 0);

@@ -301,25 +301,27 @@ export function WorkspaceConnectButton() {
       <button
         type="button"
         onClick={() => setOpen(true)}
+        aria-label="Workspace API & Auth Callback Bridge"
         className={classNames(
-          'flex items-center gap-2 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-theme',
+          'relative flex items-center justify-center sm:gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-2.5 sm:py-1.5 rounded-md border text-xs font-medium transition-theme shrink-0',
           'border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 hover:bg-bolt-elements-background-depth-3 text-bolt-elements-textPrimary',
         )}
         title="Workspace API & Auth Callback Bridge"
       >
+        <div className="i-ph:plugs-connected-duotone text-lg sm:hidden" />
         <span
-          className={classNames('w-2 h-2 rounded-full', {
+          className={classNames('absolute top-1.5 right-1.5 sm:static w-2 h-2 rounded-full', {
             'bg-emerald-500': bridgeState.connected,
             'bg-amber-400': bridgeState.authenticated && !bridgeState.connected,
             'bg-bolt-elements-textTertiary': !bridgeState.authenticated,
           })}
         />
-        <span>API Bridge</span>
+        <span className="hidden sm:inline whitespace-nowrap">API Bridge</span>
       </button>
 
       <DialogRoot open={open} onOpenChange={setOpen}>
         {open && (
-          <Dialog className="max-w-[540px]" onBackdrop={() => setOpen(false)} onClose={() => setOpen(false)}>
+          <Dialog className="w-[94vw] max-w-[540px]" onBackdrop={() => setOpen(false)} onClose={() => setOpen(false)}>
             <DialogTitle>Workspace API & Auth Callback</DialogTitle>
             <DialogDescription asChild>
               <div className="px-5 py-4 space-y-4 overflow-y-auto max-h-[72vh] text-sm text-bolt-elements-textPrimary">

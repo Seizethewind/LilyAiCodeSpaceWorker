@@ -10,6 +10,8 @@ $code-font-size: 13px;
 .MarkdownContent {
   line-height: 1.6;
   color: var(--bolt-elements-textPrimary);
+  overflow-wrap: anywhere;
+  min-width: 0;
 
   > *:not(:last-child) {
     margin-block-end: 16px;
@@ -155,6 +157,9 @@ $code-font-size: 13px;
   }
 
   table {
+    display: block;
+    overflow-x: auto;
+    max-width: 100%;
     border-collapse: collapse;
     width: 100%;
     margin-block-end: 16px;

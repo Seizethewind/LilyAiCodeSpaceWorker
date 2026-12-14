@@ -15,11 +15,11 @@ import { PanelHeaderButton } from '~/components/ui/PanelHeaderButton';
 import { shortcutEventEmitter } from '~/lib/hooks';
 import type { FileMap } from '~/lib/stores/files';
 import { themeStore } from '~/lib/stores/theme';
+import { useIsMobileViewport } from '~/lib/stores/ui';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { classNames } from '~/utils/classNames';
 import { WORK_DIR } from '~/utils/constants';
 import { renderLogger } from '~/utils/logger';
-import { isMobile } from '~/utils/mobile';
 import { FileBreadcrumb } from './FileBreadcrumb';
 import { FileTree } from './FileTree';
 import { Terminal, type TerminalRef } from './terminal/Terminal';
@@ -60,6 +60,7 @@ export const EditorPanel = memo(
 
     const theme = useStore(themeStore);
     const showTerminal = useStore(workbenchStore.showTerminal);
+    const isMobileViewport = useIsMobileViewport();
 
     const terminalRefs = useRef<Array<TerminalRef | null>>([]);
     const terminalPanelRef = useRef<ImperativePanelHandle>(null);
@@ -67,6 +68,7 @@ export const EditorPanel = memo(
 
     const [activeTerminal, setActiveTerminal] = useState(0);
     const [terminalCount, setTerminalCount] = useState(1);
+    const [mobileFileDrawerOpen, setMobileFileDrawerOpen] = useState(false);
 
     const activeFileSegments = useMemo(() => {
       if (!editorDocument) {
@@ -79,6 +81,12 @@ export const EditorPanel = memo(
     const activeFileUnsaved = useMemo(() => {
       return editorDocument !== undefined && unsavedFiles?.has(editorDocument.filePath);
     }, [editorDocument, unsavedFiles]);
+
+    useEffect(() => {
+      if (!isMobileViewport) {
+        setMobileFileDrawerOpen(false);
+      }
+    }, [isMobileViewport]);
 
     useEffect(() => {
       const unsubscribeFromEventEmitter = shortcutEventEmitter.on('toggleTerminal', () => {
@@ -126,31 +134,51 @@ export const EditorPanel = memo(
       <PanelGroup direction="vertical">
         <Panel defaultSize={showTerminal ? DEFAULT_EDITOR_SIZE : 100} minSize={20}>
           <PanelGroup direction="horizontal">
-            <Panel defaultSize={20} minSize={10} collapsible>
-              <div className="flex flex-col border-r border-bolt-elements-borderColor h-full">
-                <PanelHeader>
-                  <div className="i-ph:tree-structure-duotone shrink-0" />
-                  Files
-                </PanelHeader>
-                <FileTree
-                  className="h-full"
-                  files={files}
-                  hideRoot
-                  unsavedFiles={unsavedFiles}
-                  rootFolder={WORK_DIR}
-                  selectedFile={selectedFile}
-                  onFileSelect={onFileSelect}
-                />
-              </div>
-            </Panel>
-            <PanelResizeHandle />
-            <Panel className="flex flex-col" defaultSize={80} minSize={20}>
-              <PanelHeader className="overflow-x-auto">
-                {activeFileSegments?.length && (
-                  <div className="flex items-center flex-1 text-sm">
-                    <FileBreadcrumb pathSegments={activeFileSegments} files={files} onFileSelect={onFileSelect} />
+            {!isMobileViewport && (
+              <>
+                <Panel defaultSize={20} minSize={10} collapsible>
+                  <div className="flex flex-col border-r border-bolt-elements-borderColor h-full">
+                    <PanelHeader>
+                      <div className="i-ph:tree-structure-duotone shrink-0" />
+                      Files
+                    </PanelHeader>
+                    <FileTree
+                      className="h-full"
+                      files={files}
+                      hideRoot
+                      unsavedFiles={unsavedFiles}
+                      rootFolder={WORK_DIR}
+                      selectedFile={selectedFile}
+                      onFileSelect={onFileSelect}
+                    />
+                  </div>
+                </Panel>
+                <PanelResizeHandle />
+              </>
+            )}
+            <Panel className="relative flex flex-col" defaultSize={isMobileViewport ? 100 : 80} minSize={20}>
+              <PanelHeader className="gap-1.5 overflow-x-auto">
+                {isMobileViewport && (
+                  <PanelHeaderButton
+                    className="shrink-0 text-xs px-2 py-1 min-h-[30px]"
+                    onClick={() => setMobileFileDrawerOpen((prev) => !prev)}
+                  >
+                    <div className="i-ph:tree-structure-duotone text-sm" />
+                    Files
+                  </PanelHeaderButton>
+                )}
+                {activeFileSegments?.length ? (
+                  <div className="flex items-center flex-1 min-w-0 text-sm">
+                    <FileBreadcrumb
+                      pathSegments={activeFileSegments}
+                      files={files}
+                      onFileSelect={(filePath) => {
+                        onFileSelect?.(filePath);
+                        setMobileFileDrawerOpen(false);
+                      }}
+                    />
                     {activeFileUnsaved && (
-                      <div className="flex gap-1 ml-auto -mr-1.5">
+                      <div className="flex gap-1 ml-auto shrink-0">
                         <PanelHeaderButton onClick={onFileSave}>
                           <div className="i-ph:floppy-disk-duotone" />
                           Save
@@ -162,19 +190,67 @@ export const EditorPanel = memo(
                       </div>
                     )}
                   </div>
+                ) : (
+                  <div className="flex-1" />
+                )}
+                {isMobileViewport && (
+                  <PanelHeaderButton
+                    className={classNames('shrink-0 text-xs px-2 py-1 min-h-[30px] ml-auto', {
+                      'text-bolt-elements-item-contentAccent! bg-bolt-elements-item-backgroundAccent!': showTerminal,
+                    })}
+                    onClick={() => workbenchStore.toggleTerminal(!showTerminal)}
+                  >
+                    <div className="i-ph:terminal text-sm" />
+                    <span className="hidden min-[390px]:inline">Terminal</span>
+                  </PanelHeaderButton>
                 )}
               </PanelHeader>
-              <div className="h-full flex-1 overflow-hidden">
+              <div className="relative h-full flex-1 overflow-hidden">
                 <CodeMirrorEditor
                   theme={theme}
                   editable={!isStreaming && editorDocument !== undefined}
                   settings={editorSettings}
                   doc={editorDocument}
-                  autoFocusOnDocumentChange={!isMobile()}
+                  autoFocusOnDocumentChange={!isMobileViewport}
                   onScroll={onEditorScroll}
                   onChange={onEditorChange}
                   onSave={onFileSave}
                 />
+                {isMobileViewport && mobileFileDrawerOpen && (
+                  <div className="absolute inset-0 z-20 flex">
+                    <div className="flex flex-col w-[min(280px,82vw)] h-full bg-bolt-elements-background-depth-2 border-r border-bolt-elements-borderColor shadow-xl z-10">
+                      <PanelHeader className="justify-between">
+                        <div className="flex items-center gap-1.5">
+                          <div className="i-ph:tree-structure-duotone shrink-0" />
+                          <span>Files</span>
+                        </div>
+                        <IconButton
+                          icon="i-ph:x"
+                          size="md"
+                          title="Close files"
+                          onClick={() => setMobileFileDrawerOpen(false)}
+                        />
+                      </PanelHeader>
+                      <FileTree
+                        className="flex-1 h-full"
+                        files={files}
+                        hideRoot
+                        unsavedFiles={unsavedFiles}
+                        rootFolder={WORK_DIR}
+                        selectedFile={selectedFile}
+                        onFileSelect={(filePath) => {
+                          onFileSelect?.(filePath);
+                          setMobileFileDrawerOpen(false);
+                        }}
+                      />
+                    </div>
+                    <div
+                      className="flex-1 bg-black/45"
+                      onClick={() => setMobileFileDrawerOpen(false)}
+                      aria-hidden="true"
+                    />
+                  </div>
+                )}
               </div>
             </Panel>
           </PanelGroup>
@@ -198,7 +274,7 @@ export const EditorPanel = memo(
         >
           <div className="h-full">
             <div className="bg-bolt-elements-terminals-background h-full flex flex-col">
-              <div className="flex items-center bg-bolt-elements-background-depth-2 border-y border-bolt-elements-borderColor gap-1.5 min-h-[34px] p-2">
+              <div className="flex items-center bg-bolt-elements-background-depth-2 border-y border-bolt-elements-borderColor gap-1.5 min-h-[34px] p-2 overflow-x-auto">
                 {Array.from({ length: terminalCount }, (_, index) => {
                   const isActive = activeTerminal === index;
 
@@ -206,7 +282,7 @@ export const EditorPanel = memo(
                     <button
                       key={index}
                       className={classNames(
-                        'flex items-center text-sm cursor-pointer gap-1.5 px-3 py-2 h-full whitespace-nowrap rounded-full',
+                        'flex items-center text-xs sm:text-sm cursor-pointer gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 h-full whitespace-nowrap rounded-full',
                         {
                           'bg-bolt-elements-terminals-buttonBackground text-bolt-elements-textPrimary': isActive,
                           'bg-bolt-elements-background-depth-2 text-bolt-elements-textSecondary hover:bg-bolt-elements-terminals-buttonBackground':
@@ -215,14 +291,14 @@ export const EditorPanel = memo(
                       )}
                       onClick={() => setActiveTerminal(index)}
                     >
-                      <div className="i-ph:terminal-window-duotone text-lg" />
+                      <div className="i-ph:terminal-window-duotone text-base sm:text-lg" />
                       Terminal {terminalCount > 1 && index + 1}
                     </button>
                   );
                 })}
                 {terminalCount < MAX_TERMINALS && <IconButton icon="i-ph:plus" size="md" onClick={addTerminal} />}
                 <IconButton
-                  className="ml-auto"
+                  className="ml-auto shrink-0"
                   icon="i-ph:caret-down"
                   title="Close"
                   size="md"
@@ -239,7 +315,7 @@ export const EditorPanel = memo(
                       hidden: !isActive,
                     })}
                     ref={(ref) => {
-                      terminalRefs.current.push(ref);
+                      terminalRefs.current[index] = ref;
                     }}
                     onTerminalReady={(terminal) => workbenchStore.attachTerminal(terminal)}
                     onTerminalResize={(cols, rows) => workbenchStore.onTerminalResize(cols, rows)}

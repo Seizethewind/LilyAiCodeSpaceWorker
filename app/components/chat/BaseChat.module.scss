@@ -8,8 +8,11 @@
       transition-property: transform, opacity;
       transition-duration: 0.3s;
       will-change: transform, opacity;
-      transform: translateX(-50%);
       opacity: 0;
+
+      @media (min-width: 640px) {
+        transform: translateX(-50%);
+      }
     }
   }
 }
@@ -17,3 +20,4 @@
 .Chat {
   opacity: 1;
 }
+

@@ -1,5 +1,6 @@
 import { useStore } from '@nanostores/react';
 import { chatStore } from '~/lib/stores/chat';
+import { mobilePaneStore } from '~/lib/stores/ui';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { classNames } from '~/utils/classNames';
 
@@ -19,7 +20,12 @@ export function HeaderActionButtons({}: HeaderActionButtonsProps) {
           disabled={!canHideChat}
           onClick={() => {
             if (canHideChat) {
-              chatStore.setKey('showChat', !showChat);
+              const nextShowChat = !showChat;
+              chatStore.setKey('showChat', nextShowChat);
+
+              if (nextShowChat) {
+                mobilePaneStore.set('chat');
+              }
             }
           }}
         >
@@ -29,11 +35,14 @@ export function HeaderActionButtons({}: HeaderActionButtonsProps) {
         <Button
           active={showWorkbench}
           onClick={() => {
+            const nextShowWorkbench = !showWorkbench;
+
             if (showWorkbench && !showChat) {
               chatStore.setKey('showChat', true);
             }
 
-            workbenchStore.showWorkbench.set(!showWorkbench);
+            workbenchStore.showWorkbench.set(nextShowWorkbench);
+            mobilePaneStore.set(nextShowWorkbench ? workbenchStore.currentView.get() : 'chat');
           }}
         >
           <div className="i-ph:code-bold" />

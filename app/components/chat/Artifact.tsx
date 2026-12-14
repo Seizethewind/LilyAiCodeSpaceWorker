@@ -4,9 +4,11 @@ import { computed } from 'nanostores';
 import { memo, useEffect, useRef, useState } from 'react';
 import { createHighlighter, type BundledLanguage, type BundledTheme, type HighlighterGeneric } from 'shiki';
 import type { ActionState } from '~/lib/runtime/action-runner';
+import { setMobilePane } from '~/lib/stores/mobileNavigation.client';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { classNames } from '~/utils/classNames';
 import { cubicEasingFn } from '~/utils/easings';
+import { isMobile } from '~/utils/mobile';
 
 const highlighterOptions = {
   langs: ['shell'],
@@ -54,13 +56,20 @@ export const Artifact = memo(({ messageId }: ArtifactProps) => {
         <button
           className="flex items-stretch bg-bolt-elements-artifacts-background hover:bg-bolt-elements-artifacts-backgroundHover w-full overflow-hidden"
           onClick={() => {
+            if (isMobile()) {
+              setMobilePane('code');
+              return;
+            }
+
             const showWorkbench = workbenchStore.showWorkbench.get();
             workbenchStore.showWorkbench.set(!showWorkbench);
           }}
         >
-          <div className="px-5 p-3.5 w-full text-left">
-            <div className="w-full text-bolt-elements-textPrimary font-medium leading-5 text-sm">{artifact?.title}</div>
-            <div className="w-full w-full text-bolt-elements-textSecondary text-xs mt-0.5">Click to open Workbench</div>
+          <div className="px-3.5 py-3 sm:px-5 sm:p-3.5 w-full text-left min-w-0">
+            <div className="w-full text-bolt-elements-textPrimary font-medium leading-5 text-sm truncate">
+              {artifact?.title}
+            </div>
+            <div className="w-full text-bolt-elements-textSecondary text-xs mt-0.5">Tap to open Workbench</div>
           </div>
         </button>
         <div className="bg-bolt-elements-artifacts-borderColor w-[1px]" />
@@ -91,7 +100,7 @@ export const Artifact = memo(({ messageId }: ArtifactProps) => {
             transition={{ duration: 0.15 }}
           >
             <div className="bg-bolt-elements-artifacts-borderColor h-[1px]" />
-            <div className="p-5 text-left bg-bolt-elements-actions-background">
+            <div className="p-3.5 sm:p-5 text-left bg-bolt-elements-actions-background overflow-x-auto">
               <ActionList actions={actions} />
             </div>
           </motion.div>
@@ -109,7 +118,7 @@ interface ShellCodeBlockProps {
 function ShellCodeBlock({ classsName, code }: ShellCodeBlockProps) {
   return (
     <div
-      className={classNames('text-xs', classsName)}
+      className={classNames('text-xs overflow-x-auto max-w-full', classsName)}
       dangerouslySetInnerHTML={{
         __html: shellHighlighter.codeToHtml(code, {
           lang: 'shell',

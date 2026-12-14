@@ -7,7 +7,7 @@ interface UserMessageProps {
 
 export function UserMessage({ content }: UserMessageProps) {
   return (
-    <div className="overflow-hidden pt-[4px]">
+    <div className="overflow-hidden min-w-0 break-words pt-[2px] sm:pt-[4px]">
       <Markdown limitedMarkdown>{sanitizeUserMessage(content)}</Markdown>
     </div>
   );

@@ -10,6 +10,7 @@ import {
 import { IconButton } from '~/components/ui/IconButton';
 import { PanelHeaderButton } from '~/components/ui/PanelHeaderButton';
 import { Slider, type SliderOptions } from '~/components/ui/Slider';
+import { mobilePaneStore, useIsMobileViewport } from '~/lib/stores/ui';
 import { workbenchStore, type WorkbenchViewType } from '~/lib/stores/workbench';
 import { classNames } from '~/utils/classNames';
 import { cubicEasingFn } from '~/utils/easings';
@@ -62,6 +63,8 @@ export const Workbench = memo(({ chatStarted, isStreaming }: WorkspaceProps) => 
   const unsavedFiles = useStore(workbenchStore.unsavedFiles);
   const files = useStore(workbenchStore.files);
   const selectedView = useStore(workbenchStore.currentView);
+  const mobilePane = useStore(mobilePaneStore);
+  const isMobileViewport = useIsMobileViewport();
 
   const setSelectedView = (view: WorkbenchViewType) => {
     workbenchStore.currentView.set(view);
@@ -99,78 +102,129 @@ export const Workbench = memo(({ chatStarted, isStreaming }: WorkspaceProps) => 
     workbenchStore.resetCurrentDocument();
   }, []);
 
-  return (
-    chatStarted && (
-      <motion.div
-        initial="closed"
-        animate={showWorkbench ? 'open' : 'closed'}
-        variants={workbenchVariants}
-        className="z-workbench"
+  if (!chatStarted) {
+    return null;
+  }
+
+  const isMobileWorkbenchVisible = isMobileViewport && (mobilePane === 'code' || mobilePane === 'preview');
+  const activeMobileView: WorkbenchViewType =
+    isMobileViewport && (mobilePane === 'code' || mobilePane === 'preview') ? mobilePane : selectedView;
+
+  if (isMobileViewport) {
+    return (
+      <div
+        className={classNames(
+          'fixed left-0 right-0 top-[calc(var(--header-height)+42px)] bottom-0 z-workbench transition-[transform,opacity] duration-200 bolt-ease-cubic-bezier',
+          {
+            'translate-x-0 opacity-100 pointer-events-auto': isMobileWorkbenchVisible,
+            'translate-x-full opacity-0 pointer-events-none': !isMobileWorkbenchVisible,
+          },
+        )}
+        aria-hidden={!isMobileWorkbenchVisible}
       >
-        <div
-          className={classNames(
-            'fixed top-[calc(var(--header-height)+1.5rem)] bottom-6 w-[var(--workbench-inner-width)] mr-4 z-0 transition-[left,width] duration-200 bolt-ease-cubic-bezier',
-            {
-              'left-[var(--workbench-left)]': showWorkbench,
-              'left-[100%]': !showWorkbench,
-            },
-          )}
-        >
-          <div className="absolute inset-0 px-6">
-            <div className="h-full flex flex-col bg-bolt-elements-background-depth-2 border border-bolt-elements-borderColor shadow-sm rounded-lg overflow-hidden">
-              <div className="flex items-center px-3 py-2 border-b border-bolt-elements-borderColor">
-                <Slider selected={selectedView} options={sliderOptions} setSelected={setSelectedView} />
-                <div className="ml-auto" />
-                {selectedView === 'code' && (
-                  <PanelHeaderButton
-                    className="mr-1 text-sm"
-                    onClick={() => {
-                      workbenchStore.toggleTerminal(!workbenchStore.showTerminal.get());
-                    }}
-                  >
-                    <div className="i-ph:terminal" />
-                    Toggle Terminal
-                  </PanelHeaderButton>
-                )}
-                <IconButton
-                  icon="i-ph:x-circle"
-                  className="-mr-1"
-                  size="xl"
+        <div className="h-full flex flex-col bg-bolt-elements-background-depth-2 overflow-hidden">
+          <div className="relative flex-1 overflow-hidden">
+            <View
+              initial={false}
+              animate={{ x: activeMobileView === 'code' ? 0 : '-100%' }}
+              style={{ pointerEvents: activeMobileView === 'code' ? 'auto' : 'none' }}
+            >
+              <EditorPanel
+                editorDocument={currentDocument}
+                isStreaming={isStreaming}
+                selectedFile={selectedFile}
+                files={files}
+                unsavedFiles={unsavedFiles}
+                onFileSelect={onFileSelect}
+                onEditorScroll={onEditorScroll}
+                onEditorChange={onEditorChange}
+                onFileSave={onFileSave}
+                onFileReset={onFileReset}
+              />
+            </View>
+            <View
+              initial={false}
+              animate={{ x: activeMobileView === 'preview' ? 0 : '100%' }}
+              style={{ pointerEvents: activeMobileView === 'preview' ? 'auto' : 'none' }}
+            >
+              <Preview />
+            </View>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <motion.div
+      initial="closed"
+      animate={showWorkbench ? 'open' : 'closed'}
+      variants={workbenchVariants}
+      className="z-workbench"
+    >
+      <div
+        className={classNames(
+          'fixed top-[calc(var(--header-height)+1.5rem)] bottom-6 w-[var(--workbench-inner-width)] mr-4 z-0 transition-[left,width] duration-200 bolt-ease-cubic-bezier',
+          {
+            'left-[var(--workbench-left)]': showWorkbench,
+            'left-[100%]': !showWorkbench,
+          },
+        )}
+      >
+        <div className="absolute inset-0 px-6">
+          <div className="h-full flex flex-col bg-bolt-elements-background-depth-2 border border-bolt-elements-borderColor shadow-sm rounded-lg overflow-hidden">
+            <div className="flex items-center px-3 py-2 border-b border-bolt-elements-borderColor">
+              <Slider selected={selectedView} options={sliderOptions} setSelected={setSelectedView} />
+              <div className="ml-auto" />
+              {selectedView === 'code' && (
+                <PanelHeaderButton
+                  className="mr-1 text-sm"
                   onClick={() => {
-                    workbenchStore.showWorkbench.set(false);
+                    workbenchStore.toggleTerminal(!workbenchStore.showTerminal.get());
                   }}
+                >
+                  <div className="i-ph:terminal" />
+                  Toggle Terminal
+                </PanelHeaderButton>
+              )}
+              <IconButton
+                icon="i-ph:x-circle"
+                className="-mr-1"
+                size="xl"
+                onClick={() => {
+                  workbenchStore.showWorkbench.set(false);
+                }}
+              />
+            </div>
+            <div className="relative flex-1 overflow-hidden">
+              <View
+                initial={{ x: selectedView === 'code' ? 0 : '-100%' }}
+                animate={{ x: selectedView === 'code' ? 0 : '-100%' }}
+              >
+                <EditorPanel
+                  editorDocument={currentDocument}
+                  isStreaming={isStreaming}
+                  selectedFile={selectedFile}
+                  files={files}
+                  unsavedFiles={unsavedFiles}
+                  onFileSelect={onFileSelect}
+                  onEditorScroll={onEditorScroll}
+                  onEditorChange={onEditorChange}
+                  onFileSave={onFileSave}
+                  onFileReset={onFileReset}
                 />
-              </div>
-              <div className="relative flex-1 overflow-hidden">
-                <View
-                  initial={{ x: selectedView === 'code' ? 0 : '-100%' }}
-                  animate={{ x: selectedView === 'code' ? 0 : '-100%' }}
-                >
-                  <EditorPanel
-                    editorDocument={currentDocument}
-                    isStreaming={isStreaming}
-                    selectedFile={selectedFile}
-                    files={files}
-                    unsavedFiles={unsavedFiles}
-                    onFileSelect={onFileSelect}
-                    onEditorScroll={onEditorScroll}
-                    onEditorChange={onEditorChange}
-                    onFileSave={onFileSave}
-                    onFileReset={onFileReset}
-                  />
-                </View>
-                <View
-                  initial={{ x: selectedView === 'preview' ? 0 : '100%' }}
-                  animate={{ x: selectedView === 'preview' ? 0 : '100%' }}
-                >
-                  <Preview />
-                </View>
-              </div>
+              </View>
+              <View
+                initial={{ x: selectedView === 'preview' ? 0 : '100%' }}
+                animate={{ x: selectedView === 'preview' ? 0 : '100%' }}
+              >
+                <Preview />
+              </View>
             </div>
           </div>
         </div>
-      </motion.div>
-    )
+      </div>
+    </motion.div>
   );
 });
 

@@ -69,7 +69,6 @@ export const Artifact = memo(({ messageId }: ArtifactProps) => {
             <div className="w-full text-bolt-elements-textPrimary font-medium leading-5 text-sm truncate">
               {artifact?.title}
             </div>
-            <div className="w-full text-bolt-elements-textSecondary text-xs mt-0.5">Tap to open Workbench</div>
           </div>
         </button>
         <div className="bg-bolt-elements-artifacts-borderColor w-[1px]" />

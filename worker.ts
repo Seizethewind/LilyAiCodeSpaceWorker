@@ -1,5 +1,6 @@
 import { createRequestHandler, type ServerBuild } from '@remix-run/cloudflare';
 import { verifySessionFromRequest } from './app/lib/.server/workspace/auth';
+import { handleDoSecretEnsure } from './app/lib/.server/workspace/secret-vault';
 
 // @ts-ignore - generated during `npm run build`
 import * as serverBuild from './build/server';
@@ -18,6 +19,7 @@ export class WorkspaceBridgeDO {
   #revokedEpoch: number | null = null;
   #lastSeen: number | null = null;
   #terminalBuffer = '';
+  #secretsCache = new Map<string, string>();
 
   constructor(state: DurableObjectState) {
     this.#state = state;
@@ -132,6 +134,10 @@ export class WorkspaceBridgeDO {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
+    }
+
+    if (url.pathname === '/secret/ensure' && request.method === 'POST') {
+      return handleDoSecretEnsure(this.#state.storage, this.#secretsCache, request);
     }
 
     if (url.pathname === '/revoke' && request.method === 'POST') {

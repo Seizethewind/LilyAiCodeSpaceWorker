@@ -5,7 +5,6 @@ import { toggleSidebar } from '~/lib/stores/ui';
 import { classNames } from '~/utils/classNames';
 import { HeaderActionButtons } from './HeaderActionButtons.client';
 import { WorkspaceConnectButton } from './WorkspaceConnectButton.client';
-import { ChatDescription } from '~/lib/persistence/ChatDescription.client';
 
 export function Header() {
   const chat = useStore(chatStore);
@@ -13,7 +12,7 @@ export function Header() {
   return (
     <header
       className={classNames(
-        'flex items-center gap-2 bg-bolt-elements-background-depth-1 px-2.5 sm:px-5 border-b h-[var(--header-height)] shrink-0',
+        'flex items-center justify-between gap-2 bg-bolt-elements-background-depth-1 px-2.5 sm:px-5 border-b h-[var(--header-height)] shrink-0',
         {
           'border-transparent': !chat.started,
           'border-bolt-elements-borderColor': chat.started,
@@ -24,7 +23,7 @@ export function Header() {
         <button
           type="button"
           onClick={() => toggleSidebar()}
-          aria-label="Open chat history and settings"
+          aria-label="Open menu"
           className="flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-[34px] sm:min-h-[34px] rounded-md bg-transparent hover:bg-bolt-elements-item-backgroundActive text-bolt-elements-textPrimary transition-theme"
         >
           <div className="i-ph:sidebar-simple-duotone text-xl" />
@@ -33,9 +32,6 @@ export function Header() {
           <span className="i-bolt:logo-text?mask w-[46px] inline-block" />
         </a>
       </div>
-      <span className="flex-1 min-w-0 px-2 sm:px-4 truncate text-center text-sm sm:text-base text-bolt-elements-textPrimary">
-        <ClientOnly>{() => <ChatDescription />}</ClientOnly>
-      </span>
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         <ClientOnly>{() => <WorkspaceConnectButton />}</ClientOnly>
         {chat.started && (

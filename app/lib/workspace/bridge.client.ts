@@ -1,4 +1,3 @@
-import * as nodePath from 'node:path';
 import {
   appendTerminalHistory,
   dispatchRemotePrompt,
@@ -9,6 +8,13 @@ import {
 import { workbenchStore } from '~/lib/stores/workbench';
 import { webcontainer } from '~/lib/webcontainer';
 import { createScopedLogger } from '~/utils/logger';
+import {
+  readWorkspaceFile,
+  resolveConfinedPath,
+  sendWorkspaceFiles,
+  writeWorkspaceFile,
+  type FileWritePayload,
+} from './file-transfer.client';
 
 const logger = createScopedLogger('WorkspaceBridge');
 
@@ -25,30 +31,6 @@ let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let pingTimer: ReturnType<typeof setInterval> | null = null;
 let isRunning = false;
 let reconnectAttempts = 0;
-
-function resolveConfinedPath(workdir: string, inputPath: string): { relativePath: string; fullPath: string } {
-  const cleaned = inputPath.replace(/\0/g, '').trim();
-
-  if (!cleaned) {
-    throw new Error('File path cannot be empty.');
-  }
-
-  const normalizedWorkdir = nodePath.posix.resolve(workdir);
-  const candidate = cleaned.startsWith('/')
-    ? nodePath.posix.resolve(cleaned)
-    : nodePath.posix.resolve(normalizedWorkdir, cleaned);
-
-  if (candidate !== normalizedWorkdir && !candidate.startsWith(`${normalizedWorkdir}/`)) {
-    throw new Error('Path traversal outside workspace directory is not allowed.');
-  }
-
-  const relativePath = nodePath.posix.relative(normalizedWorkdir, candidate);
-
-  return {
-    relativePath: relativePath || '.',
-    fullPath: candidate,
-  };
-}
 
 async function executeRpcAction(action: string, payload: Record<string, unknown> = {}): Promise<unknown> {
   switch (action) {
@@ -74,59 +56,30 @@ async function executeRpcAction(action: string, payload: Record<string, unknown>
 
     case 'files:read': {
       const targetPath = typeof payload.path === 'string' ? payload.path : '';
-      const wc = await webcontainer;
-      const { relativePath, fullPath } = resolveConfinedPath(wc.workdir, targetPath);
+      const encoding = typeof payload.encoding === 'string' ? payload.encoding : undefined;
 
-      if (relativePath === '.') {
-        throw new Error('Cannot read workspace root directory as a file.');
-      }
-
-      const cached = workbenchStore.files.get()[fullPath];
-
-      if (cached?.type === 'file') {
-        return {
-          path: fullPath,
-          content: cached.content,
-          isBinary: cached.isBinary,
-        };
-      }
-
-      const content = await wc.fs.readFile(relativePath, 'utf-8');
-
-      return {
-        path: fullPath,
-        content,
-        isBinary: false,
-      };
+      return readWorkspaceFile(targetPath, encoding);
     }
 
     case 'files:write': {
       const targetPath = typeof payload.path === 'string' ? payload.path : '';
       const content = typeof payload.content === 'string' ? payload.content : '';
-      const wc = await webcontainer;
-      const { relativePath, fullPath } = resolveConfinedPath(wc.workdir, targetPath);
+      const encoding = payload.encoding === 'base64' ? 'base64' : 'utf-8';
+      const open = payload.open !== false;
 
-      if (relativePath === '.') {
-        throw new Error('Invalid file path.');
+      return writeWorkspaceFile({ path: targetPath, content, encoding, open }, open);
+    }
+
+    case 'files:send': {
+      const files = Array.isArray(payload.files) ? (payload.files as FileWritePayload[]) : [];
+
+      if (files.length === 0) {
+        throw new Error('files array cannot be empty.');
       }
 
-      const folder = nodePath.posix.dirname(relativePath);
+      const open = payload.open !== false;
 
-      if (folder && folder !== '.') {
-        await wc.fs.mkdir(folder, { recursive: true });
-      }
-
-      await wc.fs.writeFile(relativePath, content);
-      workbenchStore.files.setKey(fullPath, { type: 'file', content, isBinary: false });
-
-      if (!workbenchStore.showWorkbench.get()) {
-        workbenchStore.showWorkbench.set(true);
-      }
-
-      return {
-        ok: true,
-        path: fullPath,
-      };
+      return sendWorkspaceFiles(files, open);
     }
 
     case 'files:delete': {

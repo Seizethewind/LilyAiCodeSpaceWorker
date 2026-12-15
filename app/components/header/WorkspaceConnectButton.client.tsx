@@ -5,6 +5,8 @@ import { Dialog, DialogButton, DialogDescription, DialogRoot, DialogTitle } from
 import { workspaceBridgeStore } from '~/lib/stores/workspaceBridge';
 import { startWorkspaceBridge, stopWorkspaceBridge } from '~/lib/workspace/bridge.client';
 import { classNames } from '~/utils/classNames';
+import { GitHubPanel } from './GitHubPanel.client';
+import { McpToolsPanel } from './McpToolsPanel.client';
 
 const WORKSPACE_SCOPES = [
   { id: 'files:read', label: 'Read & list files' },
@@ -27,6 +29,7 @@ interface AuthStatusResponse {
 export function WorkspaceConnectButton() {
   const bridgeState = useStore(workspaceBridgeStore);
   const [open, setOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<'bridge' | 'mcp' | 'github'>('bridge');
   const [connecting, setConnecting] = useState(false);
   const [selectedScopes, setSelectedScopes] = useState<ScopeId[]>(WORKSPACE_SCOPES.map((s) => s.id));
   const [externalCallbackUrl, setExternalCallbackUrl] = useState('');
@@ -301,148 +304,186 @@ export function WorkspaceConnectButton() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        aria-label="Workspace API & Auth Callback Bridge"
+        aria-label="Workspace API"
         className={classNames(
-          'relative flex items-center justify-center sm:gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-2.5 sm:py-1.5 rounded-md border text-xs font-medium transition-theme shrink-0',
+          'relative flex items-center justify-center w-10 h-10 sm:w-9 sm:h-9 rounded-md border transition-theme shrink-0',
           'border-bolt-elements-borderColor bg-bolt-elements-background-depth-2 hover:bg-bolt-elements-background-depth-3 text-bolt-elements-textPrimary',
         )}
-        title="Workspace API & Auth Callback Bridge"
+        title="Workspace API"
       >
-        <div className="i-ph:plugs-connected-duotone text-lg sm:hidden" />
+        <div className="i-ph:plugs-connected-duotone text-lg" />
         <span
-          className={classNames('absolute top-1.5 right-1.5 sm:static w-2 h-2 rounded-full', {
+          className={classNames('absolute top-1.5 right-1.5 w-2 h-2 rounded-full', {
             'bg-emerald-500': bridgeState.connected,
             'bg-amber-400': bridgeState.authenticated && !bridgeState.connected,
             'bg-bolt-elements-textTertiary': !bridgeState.authenticated,
           })}
         />
-        <span className="hidden sm:inline whitespace-nowrap">API Bridge</span>
       </button>
 
       <DialogRoot open={open} onOpenChange={setOpen}>
         {open && (
-          <Dialog className="w-[94vw] max-w-[540px]" onBackdrop={() => setOpen(false)} onClose={() => setOpen(false)}>
-            <DialogTitle>Workspace API & Auth Callback</DialogTitle>
+          <Dialog className="w-[94vw] max-w-[500px]" onBackdrop={() => setOpen(false)} onClose={() => setOpen(false)}>
+            <DialogTitle>Workspace API</DialogTitle>
             <DialogDescription asChild>
-              <div className="px-5 py-4 space-y-4 overflow-y-auto max-h-[72vh] text-sm text-bolt-elements-textPrimary">
-                <div className="flex items-center justify-between p-3 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor">
-                  <div className="space-y-0.5">
-                    <div className="font-medium flex items-center gap-2">
-                      <span
-                        className={classNames('w-2.5 h-2.5 rounded-full', {
-                          'bg-emerald-500': bridgeState.connected,
-                          'bg-amber-400': bridgeState.authenticated && !bridgeState.connected,
-                          'bg-bolt-elements-textTertiary': !bridgeState.authenticated,
-                        })}
-                      />
-                      <span>
-                        {bridgeState.connected
-                          ? `Live Bridge Connected (${bridgeState.bridgeMode.toUpperCase()})`
-                          : bridgeState.authenticated
-                            ? 'Authenticated — Connecting Bridge...'
-                            : 'Not Connected'}
-                      </span>
+              <div className="px-5 py-4 space-y-3.5 overflow-y-auto max-h-[72vh] text-sm text-bolt-elements-textPrimary">
+                <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('bridge')}
+                    className={classNames(
+                      'py-1.5 rounded text-xs font-medium transition-theme',
+                      activeTab === 'bridge'
+                        ? 'bg-bolt-elements-background-depth-3 text-bolt-elements-textPrimary'
+                        : 'text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary',
+                    )}
+                  >
+                    Bridge
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('mcp')}
+                    className={classNames(
+                      'py-1.5 rounded text-xs font-medium transition-theme',
+                      activeTab === 'mcp'
+                        ? 'bg-bolt-elements-background-depth-3 text-bolt-elements-textPrimary'
+                        : 'text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary',
+                    )}
+                  >
+                    Tools
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('github')}
+                    className={classNames(
+                      'py-1.5 rounded text-xs font-medium transition-theme',
+                      activeTab === 'github'
+                        ? 'bg-bolt-elements-background-depth-3 text-bolt-elements-textPrimary'
+                        : 'text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary',
+                    )}
+                  >
+                    GitHub
+                  </button>
+                </div>
+
+                {activeTab === 'mcp' ? (
+                  <McpToolsPanel />
+                ) : activeTab === 'github' ? (
+                  <GitHubPanel />
+                ) : (
+                  <>
+                    <div className="flex items-center justify-between p-2.5 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor">
+                      <div className="font-medium flex items-center gap-2 text-xs">
+                        <span
+                          className={classNames('w-2 h-2 rounded-full', {
+                            'bg-emerald-500': bridgeState.connected,
+                            'bg-amber-400': bridgeState.authenticated && !bridgeState.connected,
+                            'bg-bolt-elements-textTertiary': !bridgeState.authenticated,
+                          })}
+                        />
+                        <span>
+                          {bridgeState.connected
+                            ? 'Connected'
+                            : bridgeState.authenticated
+                              ? 'Connecting...'
+                              : 'Disconnected'}
+                        </span>
+                      </div>
+                      {bridgeState.workspaceId && (
+                        <span className="text-xs text-bolt-elements-textSecondary font-mono truncate max-w-[180px]">
+                          {bridgeState.workspaceId}
+                        </span>
+                      )}
                     </div>
-                    {bridgeState.workspaceId && (
-                      <div className="text-xs text-bolt-elements-textSecondary font-mono">
-                        Workspace: {bridgeState.workspaceId}
+
+                    <div className="space-y-1">
+                      <div className="text-xs font-medium text-bolt-elements-textSecondary">Callback URL</div>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={displayCallbackUrl}
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-xs font-mono text-bolt-elements-textPrimary"
+                        />
+                        <DialogButton type="secondary" onClick={() => handleCopy(displayCallbackUrl, 'callback')}>
+                          {callbackCopied ? 'Copied' : 'Copy'}
+                        </DialogButton>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="text-xs font-medium text-bolt-elements-textSecondary">Webhook URL</div>
+                      <input
+                        type="url"
+                        placeholder="https://..."
+                        value={externalCallbackUrl}
+                        onChange={(event) => setExternalCallbackUrl(event.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-xs text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-medium text-bolt-elements-textSecondary">Scopes</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {WORKSPACE_SCOPES.map((scope) => {
+                          const checked = selectedScopes.includes(scope.id);
+
+                          return (
+                            <label
+                              key={scope.id}
+                              className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor cursor-pointer text-xs"
+                            >
+                              <input type="checkbox" checked={checked} onChange={() => toggleScope(scope.id)} />
+                              <span className="truncate">{scope.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {issuedToken && (
+                      <div className="space-y-1">
+                        <div className="text-xs font-medium text-emerald-500">Token</div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            readOnly
+                            value={issuedToken}
+                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-xs font-mono text-bolt-elements-textPrimary"
+                          />
+                          <DialogButton type="primary" onClick={() => handleCopy(issuedToken, 'token')}>
+                            {tokenCopied ? 'Copied' : 'Copy'}
+                          </DialogButton>
+                        </div>
                       </div>
                     )}
-                  </div>
-                </div>
 
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-bolt-elements-textSecondary">Callback URL</div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={displayCallbackUrl}
-                      className="flex-1 px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-xs font-mono text-bolt-elements-textPrimary"
-                    />
-                    <DialogButton type="secondary" onClick={() => handleCopy(displayCallbackUrl, 'callback')}>
-                      {callbackCopied ? 'Copied' : 'Copy'}
-                    </DialogButton>
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="text-xs font-medium text-bolt-elements-textSecondary">
-                    Optional Webhook Callback URL (receives token on connect)
-                  </div>
-                  <input
-                    type="url"
-                    placeholder="https://your-ai-backend.example.com/bolt/callback"
-                    value={externalCallbackUrl}
-                    onChange={(event) => setExternalCallbackUrl(event.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-xs text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary"
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-bolt-elements-textSecondary">Token Scopes</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                    {WORKSPACE_SCOPES.map((scope) => {
-                      const checked = selectedScopes.includes(scope.id);
-
-                      return (
-                        <label
-                          key={scope.id}
-                          className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor cursor-pointer text-xs"
-                        >
-                          <input type="checkbox" checked={checked} onChange={() => toggleScope(scope.id)} />
-                          <span className="truncate">{scope.label}</span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {issuedToken && (
-                  <div className="p-3 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor space-y-2">
-                    <div className="text-xs font-medium text-emerald-500">
-                      Scoped Bearer Token (shown once in session memory)
+                    <div className="p-2.5 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor space-y-1 text-xs font-mono text-bolt-elements-textSecondary">
+                      <div className="break-all">{displayApiBaseUrl}</div>
+                      <div>/tools · /mcp · /files · /shell · /terminal · /chat · /previews · /status</div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        readOnly
-                        value={issuedToken}
-                        className="flex-1 px-2 py-1 rounded bg-bolt-elements-background-depth-2 border border-bolt-elements-borderColor text-xs font-mono text-bolt-elements-textPrimary"
-                      />
-                      <DialogButton type="primary" onClick={() => handleCopy(issuedToken, 'token')}>
-                        {tokenCopied ? 'Copied' : 'Copy'}
-                      </DialogButton>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-bolt-elements-borderColor">
+                      {bridgeState.authenticated ? (
+                        <>
+                          <DialogButton type="secondary" onClick={handleMintToken}>
+                            New Token
+                          </DialogButton>
+                          <DialogButton type="danger" onClick={handleRevokeTokens}>
+                            Revoke
+                          </DialogButton>
+                          <DialogButton type="secondary" onClick={handleDisconnect}>
+                            Disconnect
+                          </DialogButton>
+                        </>
+                      ) : (
+                        <DialogButton type="primary" onClick={handleConnectCallback}>
+                          {connecting ? 'Connecting...' : 'Connect'}
+                        </DialogButton>
+                      )}
                     </div>
-                  </div>
+                  </>
                 )}
-
-                <div className="p-3 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor space-y-1 text-xs text-bolt-elements-textSecondary">
-                  <div className="font-medium text-bolt-elements-textPrimary">Backend API Endpoints</div>
-                  <div className="font-mono break-all">Base: {displayApiBaseUrl}</div>
-                  <div className="font-mono">GET/POST/DELETE /files • POST /shell • GET /terminal</div>
-                  <div className="font-mono">POST /chat • GET /previews • GET /status</div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-bolt-elements-borderColor">
-                  {bridgeState.authenticated ? (
-                    <>
-                      <DialogButton type="secondary" onClick={handleMintToken}>
-                        New Token
-                      </DialogButton>
-                      <DialogButton type="danger" onClick={handleRevokeTokens}>
-                        Revoke Tokens
-                      </DialogButton>
-                      <DialogButton type="secondary" onClick={handleDisconnect}>
-                        Disconnect
-                      </DialogButton>
-                    </>
-                  ) : (
-                    <DialogButton type="primary" onClick={handleConnectCallback}>
-                      {connecting ? 'Connecting...' : 'Connect via Signed Callback'}
-                    </DialogButton>
-                  )}
-                </div>
               </div>
             </DialogDescription>
           </Dialog>

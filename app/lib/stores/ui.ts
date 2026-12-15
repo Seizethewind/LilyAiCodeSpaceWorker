@@ -11,13 +11,7 @@ export function toggleSidebar(open?: boolean) {
 }
 
 export function useIsMobileViewport() {
-  const [isMobileViewport, setIsMobileViewport] = useState(() => {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-
-    return window.innerWidth < 640;
-  });
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
 
   useEffect(() => {
     const mediaQuery = window.matchMedia('(max-width: 639px)');

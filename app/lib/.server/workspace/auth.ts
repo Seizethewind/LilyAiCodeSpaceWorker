@@ -1,4 +1,5 @@
 import { env as processEnv } from 'node:process';
+import { resolvePersistentSecret } from './secret-vault';
 
 export const ALL_WORKSPACE_SCOPES = [
   'files:read',
@@ -54,7 +55,6 @@ const MAX_CONSUMED_STATES = 2000;
 const MAX_HANDOFF_ENTRIES = 500;
 
 const globalAuthStore = globalThis as unknown as {
-  __boltFallbackSigningSecret?: string;
   __boltConsumedStates?: Map<string, number>;
   __boltTokenHandoffs?: Map<string, HandoffEntry>;
 };
@@ -98,26 +98,12 @@ function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-function getSigningSecret(env?: Partial<Env>): string {
-  const configured = (env?.WORKSPACE_SIGNING_SECRET || processEnv?.WORKSPACE_SIGNING_SECRET || '').trim();
-
-  if (configured) {
-    return configured;
-  }
-
-  if (!globalAuthStore.__boltFallbackSigningSecret) {
-    const bytes = new Uint8Array(32);
-    crypto.getRandomValues(bytes);
-    globalAuthStore.__boltFallbackSigningSecret = toBase64Url(bytes);
-  }
-
-  return globalAuthStore.__boltFallbackSigningSecret;
+async function getSigningSecret(env?: Partial<Env>): Promise<string> {
+  return resolvePersistentSecret(env, 'WORKSPACE_SIGNING_SECRET');
 }
 
-export function getCallbackSecret(env?: Partial<Env>): string {
-  const configured = (env?.WORKSPACE_CALLBACK_SECRET || processEnv?.WORKSPACE_CALLBACK_SECRET || '').trim();
-
-  return configured || getSigningSecret(env);
+export async function getCallbackSecret(env?: Partial<Env>): Promise<string> {
+  return resolvePersistentSecret(env, 'WORKSPACE_CALLBACK_SECRET', 'WORKSPACE_SIGNING_SECRET');
 }
 
 async function importHmacKey(secret: string, usage: KeyUsage[]): Promise<CryptoKey> {
@@ -377,8 +363,8 @@ export async function createCallbackHandshake(
     exp: now + STATE_TTL_SECONDS,
   };
 
-  const state = await signToken(statePayload, getSigningSecret(env));
-  const callbackSig = await sha256Base64Url(`${state}:${getCallbackSecret(env)}`);
+  const state = await signToken(statePayload, await getSigningSecret(env));
+  const callbackSig = await sha256Base64Url(`${state}:${await getCallbackSecret(env)}`);
   const callbackEndpoint = `${appOrigin}/auth/callback?state=${encodeURIComponent(state)}&sig=${encodeURIComponent(callbackSig)}`;
 
   const secure = isSecureRequest(request, env);
@@ -431,14 +417,14 @@ export async function verifyCallbackState(
   stateToken: string,
   sigParam?: string | null,
 ): Promise<{ ok: true; state: CallbackStatePayload } | { ok: false; error: string }> {
-  const state = await verifyToken<CallbackStatePayload>(stateToken, getSigningSecret(env));
+  const state = await verifyToken<CallbackStatePayload>(stateToken, await getSigningSecret(env));
 
   if (!state || state.type !== 'state') {
     return { ok: false, error: 'Invalid or expired callback state.' };
   }
 
   if (sigParam) {
-    const expectedSig = await sha256Base64Url(`${stateToken}:${getCallbackSecret(env)}`);
+    const expectedSig = await sha256Base64Url(`${stateToken}:${await getCallbackSecret(env)}`);
 
     if (!constantTimeEqual(sigParam, expectedSig)) {
       return { ok: false, error: 'Invalid callback signature.' };
@@ -477,7 +463,7 @@ export async function verifyExternalCallbackPayload(
 
   const scopes = parseScopes(payload.scopes);
   const message = `${payload.workspaceId}:${payload.timestamp}:${scopes.join(',')}`;
-  const key = await importHmacKey(getCallbackSecret(env), ['sign']);
+  const key = await importHmacKey(await getCallbackSecret(env), ['sign']);
   const expectedMac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(message));
   const expectedHex = Array.from(new Uint8Array(expectedMac))
     .map((b) => b.toString(16).padStart(2, '0'))
@@ -495,7 +481,7 @@ export async function issueSessionAndApiToken(
   options: { workspaceId: string; scopes: WorkspaceScope[]; epoch: number },
 ) {
   const now = Math.floor(Date.now() / 1000);
-  const secret = getSigningSecret(env);
+  const secret = await getSigningSecret(env);
 
   const sessionPayload: SessionTokenPayload = {
     type: 'session',
@@ -591,7 +577,7 @@ export async function verifySessionFromRequest(
     return null;
   }
 
-  const parsed = await verifyToken<SessionTokenPayload>(raw, getSigningSecret(env));
+  const parsed = await verifyToken<SessionTokenPayload>(raw, await getSigningSecret(env));
 
   if (!parsed || parsed.type !== 'session') {
     return null;
@@ -613,7 +599,7 @@ export async function verifyApiBearerToken(request: Request, env?: Partial<Env>)
     return null;
   }
 
-  const parsed = await verifyToken<ApiTokenPayload>(raw.slice('bolt_ws_'.length), getSigningSecret(env));
+  const parsed = await verifyToken<ApiTokenPayload>(raw.slice('bolt_ws_'.length), await getSigningSecret(env));
 
   if (!parsed || parsed.type !== 'api') {
     return null;

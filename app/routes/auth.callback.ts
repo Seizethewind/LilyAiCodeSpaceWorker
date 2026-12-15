@@ -9,6 +9,17 @@ import {
   type WorkspaceScope,
 } from '~/lib/.server/workspace/auth';
 import { getWorkspaceEpoch } from '~/lib/.server/workspace/bridge';
+import { WORKSPACE_TOOL_CATALOG } from '~/lib/.server/workspace/tools-catalog';
+
+function buildScopedToolsSummary(scopes: WorkspaceScope[], appOrigin: string) {
+  return WORKSPACE_TOOL_CATALOG.filter((tool) => scopes.includes(tool.scope)).map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    scope: tool.scope,
+    method: tool.method,
+    endpoint: `${appOrigin}${tool.endpoint}`,
+  }));
+}
 
 function renderCallbackHtml(
   payload: { type: 'WORKSPACE_AUTH_SUCCESS' | 'WORKSPACE_AUTH_ERROR'; workspaceId?: string; error?: string },
@@ -95,6 +106,9 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
           token: issued.apiToken,
           expiresAt: issued.expiresAt,
           apiBaseUrl: `${appOrigin}/api/workspace`,
+          toolsUrl: `${appOrigin}/api/workspace/tools`,
+          mcpUrl: `${appOrigin}/api/workspace/mcp`,
+          tools: buildScopedToolsSummary(scopes, appOrigin),
         }),
       });
     } catch (error) {
@@ -164,6 +178,9 @@ export async function action({ context, request }: ActionFunctionArgs) {
       scopes,
       expiresAt: issued.expiresAt,
       apiBaseUrl: `${appOrigin}/api/workspace`,
+      toolsUrl: `${appOrigin}/api/workspace/tools`,
+      mcpUrl: `${appOrigin}/api/workspace/mcp`,
+      tools: buildScopedToolsSummary(scopes, appOrigin),
     }),
     {
       status: 200,

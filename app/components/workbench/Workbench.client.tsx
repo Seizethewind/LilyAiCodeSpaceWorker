@@ -184,7 +184,7 @@ export const Workbench = memo(({ chatStarted, isStreaming }: WorkspaceProps) => 
                   }}
                 >
                   <div className="i-ph:terminal" />
-                  Toggle Terminal
+                  Terminal
                 </PanelHeaderButton>
               )}
               <IconButton

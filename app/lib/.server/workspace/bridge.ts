@@ -2,6 +2,7 @@ export type WorkspaceAction =
   | 'files:list'
   | 'files:read'
   | 'files:write'
+  | 'files:send'
   | 'files:delete'
   | 'shell:exec'
   | 'terminal:read'

@@ -1,4 +1,9 @@
-import { verifyApiBearerToken, type ApiTokenPayload, type WorkspaceScope } from '~/lib/.server/workspace/auth';
+import {
+  getAppOrigin,
+  verifyApiBearerToken,
+  type ApiTokenPayload,
+  type WorkspaceScope,
+} from '~/lib/.server/workspace/auth';
 import { getWorkspaceEpoch } from '~/lib/.server/workspace/bridge';
 
 export async function requireWorkspaceApiAuth(
@@ -6,6 +11,8 @@ export async function requireWorkspaceApiAuth(
   env: Partial<Env>,
   requiredScope?: WorkspaceScope,
 ): Promise<{ ok: true; token: ApiTokenPayload } | { ok: false; response: Response }> {
+  const appOrigin = getAppOrigin(request, env);
+  const wwwAuth = `Bearer resource_metadata="${appOrigin}/.well-known/oauth-protected-resource"`;
   const token = await verifyApiBearerToken(request, env);
 
   if (!token) {
@@ -13,7 +20,7 @@ export async function requireWorkspaceApiAuth(
       ok: false,
       response: new Response(JSON.stringify({ error: 'Missing or invalid workspace Bearer token.' }), {
         status: 401,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'WWW-Authenticate': wwwAuth },
       }),
     };
   }
@@ -25,7 +32,7 @@ export async function requireWorkspaceApiAuth(
       ok: false,
       response: new Response(JSON.stringify({ error: 'Workspace token has been revoked.' }), {
         status: 401,
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'WWW-Authenticate': wwwAuth },
       }),
     };
   }

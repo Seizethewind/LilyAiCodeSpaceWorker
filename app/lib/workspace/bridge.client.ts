@@ -225,12 +225,16 @@ async function sendBridgeMessage(payload: Record<string, unknown>) {
     return;
   }
 
-  await fetch('/api/workspace/bridge', {
+  const ticket = workspaceBridgeStore.get().wsTicket;
+  const endpoint = ticket ? `/api/workspace/bridge?ticket=${encodeURIComponent(ticket)}` : '/api/workspace/bridge';
+
+  await fetch(endpoint, {
     method: 'POST',
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       'X-Requested-With': 'XMLHttpRequest',
+      ...(ticket ? { 'x-ws-ticket': ticket } : {}),
     },
     body: JSON.stringify(payload),
   }).catch(() => undefined);
@@ -304,7 +308,9 @@ function cleanupTransport() {
 function connectSse() {
   cleanupTransport();
 
-  const source = new EventSource('/api/workspace/bridge', { withCredentials: true });
+  const ticket = workspaceBridgeStore.get().wsTicket;
+  const sseUrl = ticket ? `/api/workspace/bridge?ticket=${encodeURIComponent(ticket)}` : '/api/workspace/bridge';
+  const source = new EventSource(sseUrl, { withCredentials: true });
   activeEventSource = source;
 
   source.addEventListener('ready', () => {
@@ -339,7 +345,9 @@ function connectWebSocket() {
   cleanupTransport();
 
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const wsUrl = `${protocol}//${window.location.host}/api/workspace/bridge`;
+  const ticket = workspaceBridgeStore.get().wsTicket;
+  const ticketQuery = ticket ? `?ticket=${encodeURIComponent(ticket)}` : '';
+  const wsUrl = `${protocol}//${window.location.host}/api/workspace/bridge${ticketQuery}`;
   const ws = new WebSocket(wsUrl);
   activeWs = ws;
 
@@ -412,9 +420,14 @@ function connectTransport() {
   connectWebSocket();
 }
 
-export function startWorkspaceBridge() {
-  if (isRunning) {
+export function startWorkspaceBridge(forceRestart = false) {
+  if (isRunning && !forceRestart) {
     return;
+  }
+
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
   }
 
   isRunning = true;

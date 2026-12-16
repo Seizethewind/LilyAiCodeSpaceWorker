@@ -1,5 +1,5 @@
 import { type LoaderFunctionArgs } from '@remix-run/cloudflare';
-import { getAppOrigin, verifySessionFromRequest } from '~/lib/.server/workspace/auth';
+import { getAppOrigin, issueWsTicket, verifySessionFromRequest } from '~/lib/.server/workspace/auth';
 import { getWorkspaceStatus } from '~/lib/.server/workspace/bridge';
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
@@ -35,12 +35,15 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
     );
   }
 
+  const wsTicket = await issueWsTicket(env, { workspaceId: session.workspaceId, epoch: session.epoch });
+
   return new Response(
     JSON.stringify({
       authenticated: true,
       connected: status.connected,
       workspaceId: session.workspaceId,
       epoch: session.epoch,
+      wsTicket,
       lastSeen: status.lastSeen,
       callbackUrl: `${appOrigin}/auth/callback`,
       apiBaseUrl: `${appOrigin}/api/workspace`,

@@ -6,6 +6,7 @@ import { workspaceBridgeStore } from '~/lib/stores/workspaceBridge';
 import { startWorkspaceBridge, stopWorkspaceBridge } from '~/lib/workspace/bridge.client';
 import { classNames } from '~/utils/classNames';
 import { GitHubPanel } from './GitHubPanel.client';
+import { McpConfigCard } from './McpConfigCard.client';
 import { McpToolsPanel } from './McpToolsPanel.client';
 
 const WORKSPACE_SCOPES = [
@@ -22,6 +23,7 @@ interface AuthStatusResponse {
   authenticated: boolean;
   connected: boolean;
   workspaceId: string | null;
+  wsTicket?: string;
   callbackUrl: string;
   apiBaseUrl: string;
 }
@@ -31,13 +33,11 @@ export function WorkspaceConnectButton() {
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'bridge' | 'mcp' | 'github'>('bridge');
   const [connecting, setConnecting] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [selectedScopes, setSelectedScopes] = useState<ScopeId[]>(WORKSPACE_SCOPES.map((s) => s.id));
   const [externalCallbackUrl, setExternalCallbackUrl] = useState('');
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
-  const [tokenCopied, setTokenCopied] = useState(false);
-  const [callbackCopied, setCallbackCopied] = useState(false);
-  const popupRef = useRef<Window | null>(null);
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const previousWorkspaceRef = useRef<string | null>(null);
 
   const refreshStatus = useCallback(async (consumeHandoff = false) => {
     try {
@@ -48,14 +48,17 @@ export function WorkspaceConnectButton() {
       }
 
       const data = (await response.json()) as AuthStatusResponse;
+      const workspaceChanged = previousWorkspaceRef.current !== data.workspaceId;
+      previousWorkspaceRef.current = data.workspaceId;
 
       workspaceBridgeStore.setKey('authenticated', data.authenticated);
       workspaceBridgeStore.setKey('workspaceId', data.workspaceId);
+      workspaceBridgeStore.setKey('wsTicket', data.wsTicket ?? null);
       workspaceBridgeStore.setKey('callbackUrl', data.callbackUrl);
       workspaceBridgeStore.setKey('apiBaseUrl', data.apiBaseUrl);
 
       if (data.authenticated) {
-        startWorkspaceBridge();
+        startWorkspaceBridge(workspaceChanged);
 
         if (consumeHandoff) {
           const tokenRes = await fetch('/api/auth/token', {
@@ -87,49 +90,46 @@ export function WorkspaceConnectButton() {
   useEffect(() => {
     refreshStatus(false);
 
-    return () => {
-      if (pollTimerRef.current) {
-        clearInterval(pollTimerRef.current);
+    const handleFocus = () => {
+      refreshStatus(false);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        refreshStatus(false);
       }
     };
-  }, [refreshStatus]);
 
-  useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) {
-        return;
-      }
-
-      if (popupRef.current && event.source !== popupRef.current) {
-        return;
-      }
-
-      const payload = event.data as { type?: string; error?: string } | null;
-
-      if (!payload?.type) {
-        return;
-      }
-
-      if (pollTimerRef.current) {
-        clearInterval(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
-
-      popupRef.current = null;
-      setConnecting(false);
-
-      if (payload.type === 'WORKSPACE_AUTH_SUCCESS') {
-        toast.success('External AI workspace callback connected');
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === 'bolt_workspace_sync_ts') {
         refreshStatus(true);
-      } else if (payload.type === 'WORKSPACE_AUTH_ERROR') {
-        toast.error(payload.error || 'Workspace callback failed');
       }
     };
 
-    window.addEventListener('message', handleMessage);
+    let channel: BroadcastChannel | null = null;
+
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('bolt_workspace_bridge');
+
+      channel.onmessage = (event) => {
+        if (event.data?.type === 'WORKSPACE_AUTH_UPDATED') {
+          refreshStatus(true);
+        }
+      };
+    }
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('storage', handleStorage);
 
     return () => {
-      window.removeEventListener('message', handleMessage);
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('storage', handleStorage);
+
+      if (channel) {
+        channel.close();
+      }
     };
   }, [refreshStatus]);
 
@@ -143,7 +143,7 @@ export function WorkspaceConnectButton() {
     });
   };
 
-  const handleConnectCallback = async () => {
+  const handleConnect = async () => {
     setConnecting(true);
 
     try {
@@ -162,7 +162,9 @@ export function WorkspaceConnectButton() {
 
       const data = (await response.json()) as {
         workspaceId?: string;
+        wsTicket?: string;
         token?: string;
+        apiBaseUrl?: string;
         callbackDelivery?: { attempted: boolean; ok: boolean; error?: string };
         error?: string;
       };
@@ -172,21 +174,23 @@ export function WorkspaceConnectButton() {
         return;
       }
 
+      previousWorkspaceRef.current = data.workspaceId ?? null;
       setIssuedToken(data.token);
-      setTokenCopied(false);
 
-      if (data.workspaceId) {
-        workspaceBridgeStore.setKey('authenticated', true);
-        workspaceBridgeStore.setKey('workspaceId', data.workspaceId);
+      workspaceBridgeStore.setKey('authenticated', true);
+      workspaceBridgeStore.setKey('workspaceId', data.workspaceId ?? null);
+      workspaceBridgeStore.setKey('wsTicket', data.wsTicket ?? null);
+
+      if (data.apiBaseUrl) {
+        workspaceBridgeStore.setKey('apiBaseUrl', data.apiBaseUrl);
       }
 
-      startWorkspaceBridge();
-      await refreshStatus(false);
+      startWorkspaceBridge(true);
 
       if (data.callbackDelivery?.attempted && !data.callbackDelivery.ok) {
         toast.warning(`Workspace connected, but webhook failed: ${data.callbackDelivery.error}`);
       } else {
-        toast.success('Workspace API connected');
+        toast.success('Workspace bridge connected');
       }
     } catch {
       toast.error('Failed to connect workspace API');
@@ -195,7 +199,7 @@ export function WorkspaceConnectButton() {
     }
   };
 
-  const handleMintToken = async () => {
+  const handleMintToken = async (): Promise<string | null> => {
     try {
       const response = await fetch('/api/auth/token', {
         method: 'POST',
@@ -214,14 +218,15 @@ export function WorkspaceConnectButton() {
 
       if (!response.ok || !data.token) {
         toast.error(data.error || 'Could not generate API token');
-        return;
+        return null;
       }
 
       setIssuedToken(data.token);
-      setTokenCopied(false);
-      toast.success('Generated new scoped API token');
+
+      return data.token;
     } catch {
       toast.error('Failed to generate API token');
+      return null;
     }
   };
 
@@ -242,6 +247,7 @@ export function WorkspaceConnectButton() {
       }
 
       setIssuedToken(null);
+      await refreshStatus(false);
       toast.success('All previous workspace API tokens revoked');
     } catch {
       toast.error('Failed to revoke tokens');
@@ -259,35 +265,18 @@ export function WorkspaceConnectButton() {
         },
       });
 
+      previousWorkspaceRef.current = null;
       stopWorkspaceBridge();
       setIssuedToken(null);
       workspaceBridgeStore.setKey('authenticated', false);
       workspaceBridgeStore.setKey('workspaceId', null);
+      workspaceBridgeStore.setKey('wsTicket', null);
       toast.success('Workspace API disconnected');
     } catch {
       toast.error('Failed to disconnect workspace API');
     }
   };
 
-  const handleCopy = async (value: string, type: 'token' | 'callback') => {
-    try {
-      await navigator.clipboard.writeText(value);
-
-      if (type === 'token') {
-        setTokenCopied(true);
-        setTimeout(() => setTokenCopied(false), 2000);
-      } else {
-        setCallbackCopied(true);
-        setTimeout(() => setCallbackCopied(false), 2000);
-      }
-    } catch {
-      toast.error('Clipboard copy failed');
-    }
-  };
-
-  const displayCallbackUrl =
-    bridgeState.callbackUrl ||
-    (typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : '/auth/callback');
   const displayApiBaseUrl =
     bridgeState.apiBaseUrl ||
     (typeof window !== 'undefined' ? `${window.location.origin}/api/workspace` : '/api/workspace');
@@ -316,47 +305,26 @@ export function WorkspaceConnectButton() {
 
       <DialogRoot open={open} onOpenChange={setOpen}>
         {open && (
-          <Dialog className="w-[94vw] max-w-[500px]" onBackdrop={() => setOpen(false)} onClose={() => setOpen(false)}>
+          <Dialog className="w-[94vw] max-w-[520px]" onBackdrop={() => setOpen(false)} onClose={() => setOpen(false)}>
             <DialogTitle>Workspace API</DialogTitle>
             <DialogDescription asChild>
-              <div className="px-5 py-4 space-y-3.5 overflow-y-auto max-h-[72vh] text-sm text-bolt-elements-textPrimary">
+              <div className="px-5 py-4 space-y-3.5 overflow-y-auto max-h-[75vh] text-sm text-bolt-elements-textPrimary">
                 <div className="grid grid-cols-3 gap-1 p-1 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('bridge')}
-                    className={classNames(
-                      'py-1.5 rounded text-xs font-medium transition-theme',
-                      activeTab === 'bridge'
-                        ? 'bg-bolt-elements-background-depth-3 text-bolt-elements-textPrimary'
-                        : 'text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary',
-                    )}
-                  >
-                    Bridge
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('mcp')}
-                    className={classNames(
-                      'py-1.5 rounded text-xs font-medium transition-theme',
-                      activeTab === 'mcp'
-                        ? 'bg-bolt-elements-background-depth-3 text-bolt-elements-textPrimary'
-                        : 'text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary',
-                    )}
-                  >
-                    Tools
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('github')}
-                    className={classNames(
-                      'py-1.5 rounded text-xs font-medium transition-theme',
-                      activeTab === 'github'
-                        ? 'bg-bolt-elements-background-depth-3 text-bolt-elements-textPrimary'
-                        : 'text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary',
-                    )}
-                  >
-                    GitHub
-                  </button>
+                  {(['bridge', 'mcp', 'github'] as const).map((tab) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => setActiveTab(tab)}
+                      className={classNames(
+                        'py-1.5 rounded text-xs font-medium transition-theme',
+                        activeTab === tab
+                          ? 'bg-bolt-elements-background-depth-3 text-bolt-elements-textPrimary'
+                          : 'text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary',
+                      )}
+                    >
+                      {tab === 'bridge' ? 'Bridge' : tab === 'mcp' ? 'Tools' : 'GitHub'}
+                    </button>
+                  ))}
                 </div>
 
                 {activeTab === 'mcp' ? (
@@ -365,10 +333,10 @@ export function WorkspaceConnectButton() {
                   <GitHubPanel />
                 ) : (
                   <>
-                    <div className="flex items-center justify-between p-2.5 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor">
+                    <div className="flex items-center justify-between gap-3 p-3 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor">
                       <div className="font-medium flex items-center gap-2 text-xs">
                         <span
-                          className={classNames('w-2 h-2 rounded-full', {
+                          className={classNames('w-2 h-2 rounded-full shrink-0', {
                             'bg-emerald-500': bridgeState.connected,
                             'bg-amber-400': bridgeState.authenticated && !bridgeState.connected,
                             'bg-bolt-elements-textTertiary': !bridgeState.authenticated,
@@ -376,97 +344,108 @@ export function WorkspaceConnectButton() {
                         />
                         <span>
                           {bridgeState.connected
-                            ? 'Connected'
+                            ? 'Connected — Browser Bridge Live'
                             : bridgeState.authenticated
-                              ? 'Connecting...'
-                              : 'Disconnected'}
+                              ? 'Connecting to Bridge...'
+                              : 'Offline — Ready to Connect'}
                         </span>
                       </div>
-                      {bridgeState.workspaceId && (
-                        <span className="text-xs text-bolt-elements-textSecondary font-mono truncate max-w-[180px]">
-                          {bridgeState.workspaceId}
-                        </span>
-                      )}
-                    </div>
 
-                    <div className="space-y-1">
-                      <div className="text-xs font-medium text-bolt-elements-textSecondary">Callback URL</div>
                       <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          readOnly
-                          value={displayCallbackUrl}
-                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-xs font-mono text-bolt-elements-textPrimary"
-                        />
-                        <DialogButton type="secondary" onClick={() => handleCopy(displayCallbackUrl, 'callback')}>
-                          {callbackCopied ? 'Copied' : 'Copy'}
-                        </DialogButton>
-                      </div>
-                    </div>
-
-                    <div className="space-y-1">
-                      <div className="text-xs font-medium text-bolt-elements-textSecondary">Webhook URL</div>
-                      <input
-                        type="url"
-                        placeholder="https://..."
-                        value={externalCallbackUrl}
-                        onChange={(event) => setExternalCallbackUrl(event.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-xs text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="text-xs font-medium text-bolt-elements-textSecondary">Scopes</div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                        {WORKSPACE_SCOPES.map((scope) => {
-                          const checked = selectedScopes.includes(scope.id);
-
-                          return (
-                            <label
-                              key={scope.id}
-                              className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor cursor-pointer text-xs"
-                            >
-                              <input type="checkbox" checked={checked} onChange={() => toggleScope(scope.id)} />
-                              <span className="truncate">{scope.label}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {issuedToken && (
-                      <div className="space-y-1">
-                        <div className="text-xs font-medium text-emerald-500">Token</div>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            readOnly
-                            value={issuedToken}
-                            className="flex-1 min-w-0 px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor text-xs font-mono text-bolt-elements-textPrimary"
-                          />
-                          <DialogButton type="primary" onClick={() => handleCopy(issuedToken, 'token')}>
-                            {tokenCopied ? 'Copied' : 'Copy'}
+                        {bridgeState.workspaceId && (
+                          <span className="text-[11px] text-bolt-elements-textSecondary font-mono tabular-nums truncate max-w-[140px]">
+                            {bridgeState.workspaceId}
+                          </span>
+                        )}
+                        {bridgeState.authenticated && !bridgeState.connected && (
+                          <DialogButton type="secondary" onClick={() => startWorkspaceBridge(true)}>
+                            Reconnect
                           </DialogButton>
-                        </div>
+                        )}
                       </div>
-                    )}
+                    </div>
 
                     {bridgeState.lastError && !bridgeState.connected && (
-                      <div className="p-2 rounded bg-amber-500/10 border border-amber-500/30 text-amber-400 text-[11px]">
+                      <div className="p-2.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
                         {bridgeState.lastError}
                       </div>
                     )}
 
-                    <div className="p-2.5 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor space-y-1 text-xs font-mono text-bolt-elements-textSecondary">
-                      <div className="break-all">MCP: {displayApiBaseUrl}/mcp</div>
-                      <div className="break-all">REST: {displayApiBaseUrl}/tools</div>
-                      <div>/files · /shell · /terminal · /chat · /previews · /status</div>
+                    {bridgeState.authenticated ? (
+                      <McpConfigCard
+                        apiBaseUrl={displayApiBaseUrl}
+                        issuedToken={issuedToken}
+                        onEnsureToken={handleMintToken}
+                      />
+                    ) : (
+                      <div className="p-3 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor space-y-2">
+                        <div className="text-xs font-medium text-bolt-elements-textPrimary">
+                          1-Click LilyAI &amp; MCP Bridge
+                        </div>
+                        <p className="text-xs text-bolt-elements-textSecondary leading-relaxed">
+                          Connect this browser workspace to start the live bridge and generate your copyable MCP config
+                          and OAuth endpoints.
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor">
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvanced((v) => !v)}
+                        className="w-full flex items-center justify-between px-3 py-2 text-xs font-medium text-bolt-elements-textSecondary hover:text-bolt-elements-textPrimary"
+                      >
+                        <span>Scopes &amp; Webhook Options</span>
+                        <span className="font-mono text-[11px]">{showAdvanced ? 'Hide' : 'Show'}</span>
+                      </button>
+
+                      {showAdvanced && (
+                        <div className="px-3 pb-3 pt-1 space-y-3 border-t border-bolt-elements-borderColor">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                            {WORKSPACE_SCOPES.map((scope) => (
+                              <label
+                                key={scope.id}
+                                className="flex items-center gap-2 px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-2 border border-bolt-elements-borderColor cursor-pointer text-xs"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={selectedScopes.includes(scope.id)}
+                                  onChange={() => toggleScope(scope.id)}
+                                />
+                                <span className="truncate">{scope.label}</span>
+                              </label>
+                            ))}
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="text-[11px] font-medium text-bolt-elements-textSecondary">
+                              Optional Webhook URL
+                            </div>
+                            <input
+                              type="url"
+                              placeholder="https://..."
+                              value={externalCallbackUrl}
+                              onChange={(event) => setExternalCallbackUrl(event.target.value)}
+                              className="w-full px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-2 border border-bolt-elements-borderColor text-xs text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary"
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-bolt-elements-borderColor">
                       {bridgeState.authenticated ? (
                         <>
-                          <DialogButton type="secondary" onClick={handleMintToken}>
+                          <DialogButton
+                            type="secondary"
+                            onClick={async () => {
+                              const token = await handleMintToken();
+
+                              if (token) {
+                                toast.success('Generated new scoped API token');
+                              }
+                            }}
+                          >
                             New Token
                           </DialogButton>
                           <DialogButton type="danger" onClick={handleRevokeTokens}>
@@ -477,8 +456,8 @@ export function WorkspaceConnectButton() {
                           </DialogButton>
                         </>
                       ) : (
-                        <DialogButton type="primary" onClick={handleConnectCallback}>
-                          {connecting ? 'Connecting...' : 'Connect'}
+                        <DialogButton type="primary" disabled={connecting} onClick={handleConnect}>
+                          {connecting ? 'Connecting...' : 'Connect Workspace'}
                         </DialogButton>
                       )}
                     </div>

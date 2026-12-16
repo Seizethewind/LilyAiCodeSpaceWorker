@@ -1,5 +1,5 @@
 import { type ActionFunctionArgs, type LoaderFunctionArgs } from '@remix-run/cloudflare';
-import { validateMutationOrigin, verifySessionFromRequest } from '~/lib/.server/workspace/auth';
+import { validateMutationOrigin, verifySessionFromRequest, verifyWsTicket } from '~/lib/.server/workspace/auth';
 import {
   appendDevTerminalBuffer,
   getWorkspaceEpoch,
@@ -10,7 +10,9 @@ import {
 
 export async function loader({ context, request }: LoaderFunctionArgs) {
   const env = context?.cloudflare?.env ?? ({} as Env);
-  const session = await verifySessionFromRequest(request, env);
+  const url = new URL(request.url);
+  const session =
+    (await verifySessionFromRequest(request, env)) || (await verifyWsTicket(url.searchParams.get('ticket'), env));
 
   if (!session) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {
@@ -88,7 +90,10 @@ export async function action({ context, request }: ActionFunctionArgs) {
     });
   }
 
-  const session = await verifySessionFromRequest(request, env);
+  const url = new URL(request.url);
+  const session =
+    (await verifySessionFromRequest(request, env)) ||
+    (await verifyWsTicket(url.searchParams.get('ticket') || request.headers.get('x-ws-ticket'), env));
 
   if (!session) {
     return new Response(JSON.stringify({ error: 'Unauthorized' }), {

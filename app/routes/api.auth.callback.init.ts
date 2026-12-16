@@ -11,6 +11,14 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const env = context?.cloudflare?.env ?? ({} as Env);
   const session = await verifySessionFromRequest(request, env);
   const url = new URL(request.url);
+
+  if (url.searchParams.get('response_type') === 'code' || url.searchParams.has('code_challenge')) {
+    const target = new URL('/oauth/authorize', url.origin);
+    target.search = url.search;
+
+    return Response.redirect(target.toString(), 302);
+  }
+
   const callbackUrl = url.searchParams.get('callback_url') || url.searchParams.get('redirect_uri') || undefined;
   const clientState = url.searchParams.get('state') || undefined;
   const scopesParam = url.searchParams.get('scopes');

@@ -47,6 +47,18 @@ function renderCallbackHtml(
       (function () {
         var data = ${safeJson};
         var targetOrigin = ${safeOrigin};
+        if (data && data.type === 'WORKSPACE_AUTH_SUCCESS') {
+          try {
+            if (typeof BroadcastChannel !== 'undefined') {
+              var ch = new BroadcastChannel('bolt_workspace_bridge');
+              ch.postMessage({ type: 'WORKSPACE_AUTH_UPDATED', workspaceId: data.workspaceId });
+              ch.close();
+            }
+          } catch (e) {}
+          try {
+            localStorage.setItem('bolt_workspace_sync_ts', String(Date.now()));
+          } catch (e) {}
+        }
         if (window.opener) {
           try { window.opener.postMessage(data, window.location.origin); } catch (e) {}
           try { window.opener.postMessage(data, targetOrigin); } catch (e) {}

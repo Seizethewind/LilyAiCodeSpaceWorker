@@ -28,6 +28,14 @@ export interface ApiTokenPayload {
   exp: number;
 }
 
+export interface WsTicketPayload {
+  type: 'ws_ticket';
+  workspaceId: string;
+  epoch: number;
+  iat: number;
+  exp: number;
+}
+
 export interface CallbackStatePayload {
   type: 'state';
   id: string;
@@ -99,7 +107,7 @@ function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-async function getSigningSecret(env?: Partial<Env>): Promise<string> {
+export async function getSigningSecret(env?: Partial<Env>): Promise<string> {
   return resolvePersistentSecret(env, 'WORKSPACE_SIGNING_SECRET');
 }
 
@@ -367,7 +375,7 @@ export function buildCookie(
   ];
 
   if (options.secure) {
-    parts.push('SameSite=None', 'Secure');
+    parts.push('SameSite=None', 'Secure', 'Partitioned');
   } else {
     parts.push('SameSite=Lax');
   }
@@ -647,6 +655,39 @@ export async function verifyApiBearerToken(request: Request, env?: Partial<Env>)
   const parsed = await verifyToken<ApiTokenPayload>(raw.slice('bolt_ws_'.length), await getSigningSecret(env));
 
   if (!parsed || parsed.type !== 'api') {
+    return null;
+  }
+
+  return parsed;
+}
+
+export async function issueWsTicket(
+  env: Partial<Env>,
+  options: { workspaceId: string; epoch: number },
+): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const payload: WsTicketPayload = {
+    type: 'ws_ticket',
+    workspaceId: options.workspaceId,
+    epoch: options.epoch,
+    iat: now,
+    exp: now + 600,
+  };
+
+  return signToken(payload, await getSigningSecret(env));
+}
+
+export async function verifyWsTicket(
+  token: string | null | undefined,
+  env?: Partial<Env>,
+): Promise<WsTicketPayload | null> {
+  if (!token || !token.trim()) {
+    return null;
+  }
+
+  const parsed = await verifyToken<WsTicketPayload>(token.trim(), await getSigningSecret(env));
+
+  if (!parsed || parsed.type !== 'ws_ticket') {
     return null;
   }
 

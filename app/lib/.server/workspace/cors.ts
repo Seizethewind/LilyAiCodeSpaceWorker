@@ -3,7 +3,7 @@ export const WORKSPACE_CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   'Access-Control-Allow-Headers':
     'Authorization, Content-Type, Accept, Mcp-Session-Id, Last-Event-ID, X-Requested-With',
-  'Access-Control-Expose-Headers': 'Mcp-Session-Id',
+  'Access-Control-Expose-Headers': 'Mcp-Session-Id, WWW-Authenticate',
   'Access-Control-Max-Age': '86400',
 };
 

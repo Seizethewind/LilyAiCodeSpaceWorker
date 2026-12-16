@@ -1,5 +1,5 @@
 import { createRequestHandler, type ServerBuild } from '@remix-run/cloudflare';
-import { verifySessionFromRequest } from './app/lib/.server/workspace/auth';
+import { verifySessionFromRequest, verifyWsTicket } from './app/lib/.server/workspace/auth';
 import { createCorsPreflightResponse, withWorkspaceCors } from './app/lib/.server/workspace/cors';
 import { handleDoSecretEnsure } from './app/lib/.server/workspace/secret-vault';
 
@@ -20,6 +20,8 @@ function isBearerCorsPath(pathname: string): boolean {
 
   return (
     pathname.startsWith('/api/workspace/') ||
+    pathname.startsWith('/.well-known/') ||
+    pathname.startsWith('/oauth/') ||
     pathname === '/api/github/repos' ||
     pathname === '/api/github/import' ||
     pathname === '/api/github/pr'
@@ -168,6 +170,26 @@ export class WorkspaceBridgeDO {
       return handleDoSecretEnsure(this.#state.storage, this.#secretsCache, request);
     }
 
+    if (url.pathname === '/oauth/consume' && request.method === 'POST') {
+      const body = await request.json<{ jti?: string; exp?: number }>().catch(() => null);
+
+      if (!body?.jti) {
+        return new Response(JSON.stringify({ ok: false }), { status: 400 });
+      }
+
+      const key = `oauth_code:${body.jti}`;
+      const existing = await this.#state.storage.get<number>(key);
+
+      if (existing) {
+        return new Response(JSON.stringify({ ok: false }), { status: 409 });
+      }
+
+      const exp = typeof body.exp === 'number' ? body.exp : Math.floor(Date.now() / 1000) + 120;
+      await this.#state.storage.put(key, exp);
+
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }
+
     if (url.pathname === '/revoke' && request.method === 'POST') {
       const body = await request.json<{ closeSession?: boolean }>().catch(() => ({ closeSession: false }));
       const nextEpoch = (await this.#getEpoch()) + 1;
@@ -265,7 +287,8 @@ export default {
         request.headers.get('Upgrade')?.toLowerCase() === 'websocket' &&
         env.WORKSPACE_BRIDGE
       ) {
-        const session = await verifySessionFromRequest(request, env);
+        const session =
+          (await verifySessionFromRequest(request, env)) || (await verifyWsTicket(url.searchParams.get('ticket'), env));
 
         if (!session) {
           return new Response('Unauthorized', { status: 401 });

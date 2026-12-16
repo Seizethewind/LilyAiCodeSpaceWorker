@@ -3,6 +3,7 @@ import {
   getAppOrigin,
   getCallbackSecret,
   issueSessionAndApiToken,
+  issueWsTicket,
   parseScopes,
   validateCallbackUrl,
   validateMutationOrigin,
@@ -62,6 +63,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
     scopes,
     epoch,
   });
+  const wsTicket = await issueWsTicket(env, { workspaceId, epoch });
 
   let callbackDelivery: { attempted: boolean; ok: boolean; status?: number; error?: string } = {
     attempted: false,
@@ -125,6 +127,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
       authenticated: true,
       workspaceId,
       scopes,
+      wsTicket,
       token: issued.apiToken,
       expiresAt: issued.expiresAt,
       apiBaseUrl: `${appOrigin}/api/workspace`,

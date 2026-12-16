@@ -5,6 +5,7 @@ export interface WorkspaceBridgeState {
   connected: boolean;
   bridgeMode: 'websocket' | 'sse' | 'disconnected';
   workspaceId: string | null;
+  wsTicket: string | null;
   callbackUrl: string;
   apiBaseUrl: string;
   lastError: string | null;
@@ -17,6 +18,7 @@ export const workspaceBridgeStore = map<WorkspaceBridgeState>({
   connected: false,
   bridgeMode: 'disconnected',
   workspaceId: null,
+  wsTicket: null,
   callbackUrl: '',
   apiBaseUrl: '',
   lastError: null,

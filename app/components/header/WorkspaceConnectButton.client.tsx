@@ -147,7 +147,7 @@ export function WorkspaceConnectButton() {
     setConnecting(true);
 
     try {
-      const response = await fetch('/api/auth/callback/init', {
+      const response = await fetch('/api/auth/connect', {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -160,45 +160,38 @@ export function WorkspaceConnectButton() {
         }),
       });
 
-      const data = (await response.json()) as { authUrl?: string; error?: string };
+      const data = (await response.json()) as {
+        workspaceId?: string;
+        token?: string;
+        callbackDelivery?: { attempted: boolean; ok: boolean; error?: string };
+        error?: string;
+      };
 
-      if (!response.ok || !data.authUrl) {
-        setConnecting(false);
-        toast.error(data.error || 'Unable to start auth callback');
-
+      if (!response.ok || !data.token) {
+        toast.error(data.error || 'Unable to connect workspace API');
         return;
       }
 
-      const popup = window.open(data.authUrl, 'workspace_callback', 'width=540,height=640');
+      setIssuedToken(data.token);
+      setTokenCopied(false);
 
-      if (!popup) {
-        setConnecting(false);
-        toast.error('Popups were blocked. Please allow popups to complete the callback handshake.');
-
-        return;
+      if (data.workspaceId) {
+        workspaceBridgeStore.setKey('authenticated', true);
+        workspaceBridgeStore.setKey('workspaceId', data.workspaceId);
       }
 
-      popupRef.current = popup;
+      startWorkspaceBridge();
+      await refreshStatus(false);
 
-      if (pollTimerRef.current) {
-        clearInterval(pollTimerRef.current);
+      if (data.callbackDelivery?.attempted && !data.callbackDelivery.ok) {
+        toast.warning(`Workspace connected, but webhook failed: ${data.callbackDelivery.error}`);
+      } else {
+        toast.success('Workspace API connected');
       }
-
-      pollTimerRef.current = setInterval(() => {
-        if (popup.closed) {
-          if (pollTimerRef.current) {
-            clearInterval(pollTimerRef.current);
-            pollTimerRef.current = null;
-          }
-
-          popupRef.current = null;
-          setConnecting(false);
-          refreshStatus(true);
-        }
-      }, 450);
     } catch {
+      toast.error('Failed to connect workspace API');
+    } finally {
       setConnecting(false);
-      toast.error('Failed to initiate workspace callback');
     }
   };
 
@@ -458,9 +451,16 @@ export function WorkspaceConnectButton() {
                       </div>
                     )}
 
+                    {bridgeState.lastError && !bridgeState.connected && (
+                      <div className="p-2 rounded bg-amber-500/10 border border-amber-500/30 text-amber-400 text-[11px]">
+                        {bridgeState.lastError}
+                      </div>
+                    )}
+
                     <div className="p-2.5 rounded-md bg-bolt-elements-background-depth-1 border border-bolt-elements-borderColor space-y-1 text-xs font-mono text-bolt-elements-textSecondary">
-                      <div className="break-all">{displayApiBaseUrl}</div>
-                      <div>/tools · /mcp · /files · /shell · /terminal · /chat · /previews · /status</div>
+                      <div className="break-all">MCP: {displayApiBaseUrl}/mcp</div>
+                      <div className="break-all">REST: {displayApiBaseUrl}/tools</div>
+                      <div>/files · /shell · /terminal · /chat · /previews · /status</div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-bolt-elements-borderColor">

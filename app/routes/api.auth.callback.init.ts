@@ -11,7 +11,8 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
   const env = context?.cloudflare?.env ?? ({} as Env);
   const session = await verifySessionFromRequest(request, env);
   const url = new URL(request.url);
-  const callbackUrl = url.searchParams.get('callback_url') || undefined;
+  const callbackUrl = url.searchParams.get('callback_url') || url.searchParams.get('redirect_uri') || undefined;
+  const clientState = url.searchParams.get('state') || undefined;
   const scopesParam = url.searchParams.get('scopes');
   const scopes = scopesParam ? parseScopes(scopesParam.split(',')) : [...ALL_WORKSPACE_SCOPES];
 
@@ -20,6 +21,7 @@ export async function loader({ context, request }: LoaderFunctionArgs) {
       workspaceId: session?.workspaceId,
       scopes,
       callbackUrl,
+      clientState,
     });
 
     const headers = new Headers({

@@ -1,5 +1,6 @@
 import { createRequestHandler, type ServerBuild } from '@remix-run/cloudflare';
 import { verifySessionFromRequest } from './app/lib/.server/workspace/auth';
+import { createCorsPreflightResponse, withWorkspaceCors } from './app/lib/.server/workspace/cors';
 import { handleDoSecretEnsure } from './app/lib/.server/workspace/secret-vault';
 
 // @ts-ignore - generated during `npm run build`
@@ -12,9 +13,21 @@ interface PendingRpc {
   timer: ReturnType<typeof setTimeout>;
 }
 
+function isBearerCorsPath(pathname: string): boolean {
+  if (pathname === '/api/workspace/bridge') {
+    return false;
+  }
+
+  return (
+    pathname.startsWith('/api/workspace/') ||
+    pathname === '/api/github/repos' ||
+    pathname === '/api/github/import' ||
+    pathname === '/api/github/pr'
+  );
+}
+
 export class WorkspaceBridgeDO {
   #state: DurableObjectState;
-  #socket: WebSocket | null = null;
   #pending = new Map<string, PendingRpc>();
   #revokedEpoch: number | null = null;
   #lastSeen: number | null = null;
@@ -33,6 +46,82 @@ export class WorkspaceBridgeDO {
     return this.#revokedEpoch;
   }
 
+  #getActiveSocket(): WebSocket | null {
+    const sockets = this.#state.getWebSockets();
+
+    if (sockets.length === 0) {
+      return null;
+    }
+
+    return sockets.find((ws) => ws.readyState === WebSocket.OPEN) ?? sockets[0] ?? null;
+  }
+
+  #failPendingIfDisconnected() {
+    if (this.#getActiveSocket()) {
+      return;
+    }
+
+    for (const [reqId, pending] of this.#pending.entries()) {
+      clearTimeout(pending.timer);
+      pending.resolve({ ok: false, status: 503, error: 'Workspace browser disconnected.' });
+      this.#pending.delete(reqId);
+    }
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    this.#lastSeen = Date.now();
+
+    if (typeof message !== 'string') {
+      return;
+    }
+
+    try {
+      const msg = JSON.parse(message) as {
+        type?: string;
+        requestId?: string;
+        ok?: boolean;
+        data?: unknown;
+        error?: string;
+        chunk?: string;
+      };
+
+      if (msg.type === 'ping') {
+        ws.send(JSON.stringify({ type: 'pong' }));
+        return;
+      }
+
+      if (msg.type === 'terminal_chunk' && typeof msg.chunk === 'string') {
+        this.#terminalBuffer = (this.#terminalBuffer + msg.chunk).slice(-65536);
+        return;
+      }
+
+      if (msg.type === 'rpc_result' && msg.requestId) {
+        const pending = this.#pending.get(msg.requestId);
+
+        if (pending) {
+          clearTimeout(pending.timer);
+          this.#pending.delete(msg.requestId);
+          pending.resolve({
+            ok: Boolean(msg.ok),
+            data: msg.data,
+            error: msg.error,
+            status: msg.ok ? 200 : 400,
+          });
+        }
+      }
+    } catch {
+      // ignore malformed messages
+    }
+  }
+
+  async webSocketClose(): Promise<void> {
+    this.#failPendingIfDisconnected();
+  }
+
+  async webSocketError(): Promise<void> {
+    this.#failPendingIfDisconnected();
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
@@ -40,88 +129,27 @@ export class WorkspaceBridgeDO {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
 
-      if (this.#socket) {
+      for (const existing of this.#state.getWebSockets()) {
         try {
-          this.#socket.close(1000, 'Replaced by new browser session');
+          existing.close(1000, 'Replaced by new browser session');
         } catch {
-          // ignore close errors on stale socket
+          // ignore close errors on stale sockets
         }
       }
 
-      server.accept();
-      this.#socket = server;
+      this.#state.acceptWebSocket(server);
       this.#lastSeen = Date.now();
-
-      server.addEventListener('message', (event: MessageEvent) => {
-        this.#lastSeen = Date.now();
-
-        if (typeof event.data !== 'string') {
-          return;
-        }
-
-        try {
-          const msg = JSON.parse(event.data) as {
-            type?: string;
-            requestId?: string;
-            ok?: boolean;
-            data?: unknown;
-            error?: string;
-            chunk?: string;
-          };
-
-          if (msg.type === 'ping') {
-            server.send(JSON.stringify({ type: 'pong' }));
-            return;
-          }
-
-          if (msg.type === 'terminal_chunk' && typeof msg.chunk === 'string') {
-            this.#terminalBuffer = (this.#terminalBuffer + msg.chunk).slice(-65536);
-            return;
-          }
-
-          if (msg.type === 'rpc_result' && msg.requestId) {
-            const pending = this.#pending.get(msg.requestId);
-
-            if (pending) {
-              clearTimeout(pending.timer);
-              this.#pending.delete(msg.requestId);
-              pending.resolve({
-                ok: Boolean(msg.ok),
-                data: msg.data,
-                error: msg.error,
-                status: msg.ok ? 200 : 400,
-              });
-            }
-          }
-        } catch {
-          // ignore malformed messages
-        }
-      });
-
-      const cleanupSocket = () => {
-        if (this.#socket === server) {
-          this.#socket = null;
-
-          for (const [reqId, pending] of this.#pending.entries()) {
-            clearTimeout(pending.timer);
-            pending.resolve({ ok: false, status: 503, error: 'Workspace browser disconnected.' });
-            this.#pending.delete(reqId);
-          }
-        }
-      };
-
-      server.addEventListener('close', cleanupSocket);
-      server.addEventListener('error', cleanupSocket);
 
       return new Response(null, { status: 101, webSocket: client });
     }
 
     if (url.pathname === '/status' && request.method === 'GET') {
       const revokedEpoch = await this.#getEpoch();
+      const activeSocket = this.#getActiveSocket();
 
       return new Response(
         JSON.stringify({
-          connected: Boolean(this.#socket && this.#socket.readyState === WebSocket.OPEN),
+          connected: Boolean(activeSocket),
           revokedEpoch,
           lastSeen: this.#lastSeen,
         }),
@@ -146,14 +174,16 @@ export class WorkspaceBridgeDO {
       this.#revokedEpoch = nextEpoch;
       await this.#state.storage.put('revokedEpoch', nextEpoch);
 
-      if (body.closeSession && this.#socket) {
-        try {
-          this.#socket.close(4001, 'Workspace session revoked');
-        } catch {
-          // ignore
+      if (body.closeSession) {
+        for (const ws of this.#state.getWebSockets()) {
+          try {
+            ws.close(4001, 'Workspace session revoked');
+          } catch {
+            // ignore
+          }
         }
 
-        this.#socket = null;
+        this.#failPendingIfDisconnected();
       }
 
       return new Response(JSON.stringify({ revokedEpoch: nextEpoch }), {
@@ -179,7 +209,9 @@ export class WorkspaceBridgeDO {
         });
       }
 
-      if (!this.#socket || this.#socket.readyState !== WebSocket.OPEN) {
+      const activeSocket = this.#getActiveSocket();
+
+      if (!activeSocket) {
         return new Response(
           JSON.stringify({
             ok: false,
@@ -199,7 +231,7 @@ export class WorkspaceBridgeDO {
         }, timeoutMs);
 
         this.#pending.set(requestId, { resolve, timer });
-        this.#socket?.send(
+        activeSocket.send(
           JSON.stringify({
             type: 'rpc',
             requestId,
@@ -223,6 +255,10 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     try {
       const url = new URL(request.url);
+
+      if (request.method === 'OPTIONS' && isBearerCorsPath(url.pathname)) {
+        return createCorsPreflightResponse();
+      }
 
       if (
         url.pathname === '/api/workspace/bridge' &&
@@ -255,7 +291,13 @@ export default {
         },
       };
 
-      return await handleRequest(request, loadContext as unknown as Parameters<typeof handleRequest>[1]);
+      const response = await handleRequest(request, loadContext as unknown as Parameters<typeof handleRequest>[1]);
+
+      if (isBearerCorsPath(url.pathname)) {
+        return withWorkspaceCors(response);
+      }
+
+      return response;
     } catch (error) {
       console.error('Worker request error:', error);
 

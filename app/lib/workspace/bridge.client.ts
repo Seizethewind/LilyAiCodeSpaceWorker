@@ -376,26 +376,25 @@ function connectWebSocket() {
     }
   });
 
-  ws.addEventListener('close', () => {
+  ws.addEventListener('close', (event) => {
     if (activeWs !== ws) {
       return;
     }
 
     workspaceBridgeStore.setKey('connected', false);
     workspaceBridgeStore.setKey('bridgeMode', 'disconnected');
-    cleanupTransport();
 
-    if (!opened) {
-      connectSse();
-    } else {
-      scheduleReconnect();
+    if (!opened && event.code !== 1000) {
+      workspaceBridgeStore.setKey('lastError', `WebSocket closed (${event.code || 'network'}) — retrying connection.`);
     }
+
+    cleanupTransport();
+    scheduleReconnect();
   });
 
   ws.addEventListener('error', () => {
     if (!opened) {
-      cleanupTransport();
-      connectSse();
+      workspaceBridgeStore.setKey('lastError', 'WebSocket handshake failed — retrying connection.');
     }
   });
 }

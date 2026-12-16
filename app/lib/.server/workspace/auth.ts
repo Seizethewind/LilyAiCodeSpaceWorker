@@ -31,10 +31,11 @@ export interface ApiTokenPayload {
 export interface CallbackStatePayload {
   type: 'state';
   id: string;
-  nonceHash: string;
+  nonceHash?: string;
   workspaceId: string;
   scopes: WorkspaceScope[];
   callbackUrl?: string;
+  clientState?: string;
   iat: number;
   exp: number;
 }
@@ -202,7 +203,53 @@ export function parseScopes(input?: unknown): WorkspaceScope[] {
   return valid.length > 0 ? Array.from(new Set(valid)) : [...ALL_WORKSPACE_SCOPES];
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+
+  return host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '0.0.0.0';
+}
+
+function hasHttpsSignal(request: Request): boolean {
+  const forwardedProto = (request.headers.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+
+  if (forwardedProto === 'https') {
+    return true;
+  }
+
+  const cfVisitor = request.headers.get('cf-visitor') || '';
+
+  if (cfVisitor.includes('"https"')) {
+    return true;
+  }
+
+  const origin = request.headers.get('origin') || '';
+  const referer = request.headers.get('referer') || '';
+
+  return origin.startsWith('https://') || referer.startsWith('https://');
+}
+
 export function getAppOrigin(request: Request, env?: Partial<Env>): string {
+  const httpsSignal = hasHttpsSignal(request);
+  const forwardedHost = (request.headers.get('x-forwarded-host') || '').split(',')[0].trim();
+
+  if (forwardedHost) {
+    const proto = httpsSignal || !isLoopbackHost(forwardedHost.split(':')[0]) ? 'https' : 'http';
+
+    try {
+      return new URL(`${proto}://${forwardedHost}`).origin;
+    } catch {
+      // fall through
+    }
+  }
+
+  const reqUrl = new URL(request.url);
+
+  if (!isLoopbackHost(reqUrl.hostname)) {
+    const proto = reqUrl.protocol === 'https:' || httpsSignal ? 'https:' : 'https:';
+
+    return `${proto}//${reqUrl.host}`;
+  }
+
   const configured = (env?.APP_URL || processEnv?.APP_URL || '').trim().replace(/\/+$/, '');
 
   if (configured && configured !== 'MY_APP_URL') {
@@ -213,24 +260,13 @@ export function getAppOrigin(request: Request, env?: Partial<Env>): string {
     }
   }
 
-  const forwardedProto = request.headers.get('x-forwarded-proto');
-  const forwardedHost = request.headers.get('x-forwarded-host');
-
-  if (forwardedProto && forwardedHost) {
-    try {
-      return new URL(`${forwardedProto}://${forwardedHost}`).origin;
-    } catch {
-      // fall through
-    }
-  }
-
-  return new URL(request.url).origin;
+  return reqUrl.origin;
 }
 
 export function isSecureRequest(request: Request, env?: Partial<Env>): boolean {
   const origin = getAppOrigin(request, env);
 
-  return origin.startsWith('https://') || request.headers.get('x-forwarded-proto') === 'https';
+  return origin.startsWith('https://') || hasHttpsSignal(request);
 }
 
 export function validateMutationOrigin(request: Request, env?: Partial<Env>): boolean {
@@ -342,12 +378,13 @@ export function buildCookie(
 export async function createCallbackHandshake(
   request: Request,
   env: Partial<Env>,
-  options: { workspaceId?: string; scopes?: WorkspaceScope[]; callbackUrl?: string },
+  options: { workspaceId?: string; scopes?: WorkspaceScope[]; callbackUrl?: string; clientState?: string },
 ) {
   const appOrigin = getAppOrigin(request, env);
   const workspaceId = options.workspaceId?.trim() || crypto.randomUUID();
   const scopes = parseScopes(options.scopes);
   const callbackUrl = validateCallbackUrl(options.callbackUrl, appOrigin);
+  const clientState = options.clientState?.trim() || undefined;
   const nonce = generateRandomToken(24);
   const nonceHash = await sha256Base64Url(nonce);
   const now = Math.floor(Date.now() / 1000);
@@ -359,6 +396,7 @@ export async function createCallbackHandshake(
     workspaceId,
     scopes,
     ...(callbackUrl ? { callbackUrl } : {}),
+    ...(clientState ? { clientState } : {}),
     iat: now,
     exp: now + STATE_TTL_SECONDS,
   };
@@ -416,7 +454,8 @@ export async function verifyCallbackState(
   env: Partial<Env>,
   stateToken: string,
   sigParam?: string | null,
-): Promise<{ ok: true; state: CallbackStatePayload } | { ok: false; error: string }> {
+  options?: { allowMissingNonce?: boolean },
+): Promise<{ ok: true; state: CallbackStatePayload; hasNonceCookie: boolean } | { ok: false; error: string }> {
   const state = await verifyToken<CallbackStatePayload>(stateToken, await getSigningSecret(env));
 
   if (!state || state.type !== 'state') {
@@ -435,20 +474,26 @@ export async function verifyCallbackState(
   const nonce = cookies[NONCE_COOKIE_NAME];
 
   if (!nonce) {
+    if (options?.allowMissingNonce && sigParam) {
+      return { ok: true, state, hasNonceCookie: false };
+    }
+
     return { ok: false, error: 'Missing browser state binding cookie.' };
   }
 
-  const nonceHash = await sha256Base64Url(nonce);
+  if (state.nonceHash) {
+    const nonceHash = await sha256Base64Url(nonce);
 
-  if (!constantTimeEqual(nonceHash, state.nonceHash)) {
-    return { ok: false, error: 'Callback nonce verification failed.' };
+    if (!constantTimeEqual(nonceHash, state.nonceHash)) {
+      return { ok: false, error: 'Callback nonce verification failed.' };
+    }
   }
 
   if (!markStateConsumed(state.id, state.exp)) {
     return { ok: false, error: 'Callback state already consumed.' };
   }
 
-  return { ok: true, state };
+  return { ok: true, state, hasNonceCookie: true };
 }
 
 export async function verifyExternalCallbackPayload(

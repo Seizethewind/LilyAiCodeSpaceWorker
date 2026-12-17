@@ -23,3 +23,11 @@ class_name = "WorkspaceBridgeDO"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["WorkspaceBridgeDO"]
+
+[env.dev]
+name = "bolt"
+durable_objects = { bindings = [] }
+
+[env.dev.define]
+"process.env.NODE_ENV" = '"development"'
+

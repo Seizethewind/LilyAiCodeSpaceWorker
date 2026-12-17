@@ -1,3 +1,4 @@
+import { DurableObject } from 'cloudflare:workers';
 import { createRequestHandler, type ServerBuild } from '@remix-run/cloudflare';
 import { verifySessionFromRequest, verifyWsTicket } from './app/lib/.server/workspace/auth';
 import { createCorsPreflightResponse, withWorkspaceCors } from './app/lib/.server/workspace/cors';
@@ -28,7 +29,7 @@ function isBearerCorsPath(pathname: string): boolean {
   );
 }
 
-export class WorkspaceBridgeDO {
+export class WorkspaceBridgeDO extends DurableObject<Env> {
   #state: DurableObjectState;
   #pending = new Map<string, PendingRpc>();
   #revokedEpoch: number | null = null;
@@ -36,8 +37,9 @@ export class WorkspaceBridgeDO {
   #terminalBuffer = '';
   #secretsCache = new Map<string, string>();
 
-  constructor(state: DurableObjectState) {
-    this.#state = state;
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.#state = ctx;
   }
 
   async #getEpoch(): Promise<number> {

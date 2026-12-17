@@ -9,6 +9,12 @@ export default defineConfig((config) => {
   return {
     build: {
       target: 'esnext',
+      rollupOptions: {
+        maxParallelFileOps: 2,
+      },
+    },
+    esbuild: {
+      legalComments: 'none',
     },
     ssr: {
       resolve: {

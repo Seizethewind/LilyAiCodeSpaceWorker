@@ -6,7 +6,7 @@
   "sideEffects": false,
   "type": "module",
   "scripts": {
-    "build": "NODE_ENV=production remix vite:build",
+    "build": "NODE_ENV=production GOMAXPROCS=2 NODE_OPTIONS='--max-old-space-size=2048' remix vite:build",
     "dev": "remix vite:dev --host 0.0.0.0 --port 3000",
     "test": "vitest --run",
     "test:watch": "vitest",

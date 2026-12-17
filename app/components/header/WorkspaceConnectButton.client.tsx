@@ -22,6 +22,8 @@ type ScopeId = (typeof WORKSPACE_SCOPES)[number]['id'];
 interface AuthStatusResponse {
   authenticated: boolean;
   connected: boolean;
+  supportsWebSocket?: boolean;
+  bridgeWarning?: string;
   workspaceId: string | null;
   wsTicket?: string;
   callbackUrl: string;
@@ -52,10 +54,15 @@ export function WorkspaceConnectButton() {
       previousWorkspaceRef.current = data.workspaceId;
 
       workspaceBridgeStore.setKey('authenticated', data.authenticated);
+      workspaceBridgeStore.setKey('supportsWebSocket', Boolean(data.supportsWebSocket));
       workspaceBridgeStore.setKey('workspaceId', data.workspaceId);
       workspaceBridgeStore.setKey('wsTicket', data.wsTicket ?? null);
       workspaceBridgeStore.setKey('callbackUrl', data.callbackUrl);
       workspaceBridgeStore.setKey('apiBaseUrl', data.apiBaseUrl);
+
+      if (data.bridgeWarning) {
+        workspaceBridgeStore.setKey('lastError', data.bridgeWarning);
+      }
 
       if (data.authenticated) {
         startWorkspaceBridge(workspaceChanged);
@@ -161,6 +168,7 @@ export function WorkspaceConnectButton() {
       });
 
       const data = (await response.json()) as {
+        supportsWebSocket?: boolean;
         workspaceId?: string;
         wsTicket?: string;
         token?: string;
@@ -178,6 +186,7 @@ export function WorkspaceConnectButton() {
       setIssuedToken(data.token);
 
       workspaceBridgeStore.setKey('authenticated', true);
+      workspaceBridgeStore.setKey('supportsWebSocket', Boolean(data.supportsWebSocket));
       workspaceBridgeStore.setKey('workspaceId', data.workspaceId ?? null);
       workspaceBridgeStore.setKey('wsTicket', data.wsTicket ?? null);
 

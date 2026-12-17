@@ -2,8 +2,15 @@
 name = "bolt"
 main = "./worker.ts"
 keep_vars = true
+minify = true
 compatibility_flags = ["nodejs_compat"]
-compatibility_date = "2024-09-23"
+compatibility_date = "2025-05-05"
+
+[build]
+command = "npm run build"
+
+[define]
+"process.env.NODE_ENV" = '"production"'
 
 [assets]
 directory = "./build/client"

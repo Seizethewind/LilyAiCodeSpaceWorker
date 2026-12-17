@@ -9,7 +9,7 @@ import {
   validateMutationOrigin,
   verifySessionFromRequest,
 } from '~/lib/.server/workspace/auth';
-import { getWorkspaceEpoch } from '~/lib/.server/workspace/bridge';
+import { getWorkspaceEpoch, isDurableObjectBridgeActive } from '~/lib/.server/workspace/bridge';
 import { WORKSPACE_TOOL_CATALOG } from '~/lib/.server/workspace/tools-catalog';
 
 async function signWebhookPayload(secret: string, bodyText: string): Promise<string> {
@@ -125,6 +125,7 @@ export async function action({ context, request }: ActionFunctionArgs) {
   return new Response(
     JSON.stringify({
       authenticated: true,
+      supportsWebSocket: isDurableObjectBridgeActive(env),
       workspaceId,
       scopes,
       wsTicket,

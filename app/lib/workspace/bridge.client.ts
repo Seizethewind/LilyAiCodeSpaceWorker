@@ -412,7 +412,7 @@ function connectTransport() {
     return;
   }
 
-  if (import.meta.env.DEV) {
+  if (!workspaceBridgeStore.get().supportsWebSocket) {
     connectSse();
     return;
   }

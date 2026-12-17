@@ -133,15 +133,29 @@ export async function issueAuthorizationCode(
 }
 
 async function markCodeConsumed(env: Partial<Env>, workspaceId: string, jti: string, exp: number): Promise<boolean> {
-  if (!import.meta.env.DEV && env.WORKSPACE_BRIDGE && typeof env.WORKSPACE_BRIDGE.idFromName === 'function') {
-    const stub = env.WORKSPACE_BRIDGE.get(env.WORKSPACE_BRIDGE.idFromName(workspaceId));
-    const res = await stub.fetch('https://bridge.internal/oauth/consume', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jti, exp }),
-    });
+  if (
+    typeof WebSocketPair !== 'undefined' &&
+    env.WORKSPACE_BRIDGE &&
+    typeof env.WORKSPACE_BRIDGE.idFromName === 'function'
+  ) {
+    try {
+      const stub = env.WORKSPACE_BRIDGE.get(env.WORKSPACE_BRIDGE.idFromName(workspaceId));
+      const res = await stub.fetch('https://bridge.internal/oauth/consume', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jti, exp }),
+      });
 
-    return res.ok;
+      if (res.status === 409) {
+        return false;
+      }
+
+      if (res.ok) {
+        return true;
+      }
+    } catch {
+      // fall through to isolate memory replay map on transient DO error
+    }
   }
 
   const store = getDevConsumedCodes();

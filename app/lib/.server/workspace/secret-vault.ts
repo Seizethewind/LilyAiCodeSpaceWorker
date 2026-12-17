@@ -30,12 +30,12 @@ function generateSecretToken(): string {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function isDevRuntime(): boolean {
-  return Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV);
+function isWorkersRuntime(): boolean {
+  return typeof WebSocketPair !== 'undefined';
 }
 
 function hasDurableObjectVault(env?: Partial<Env>): env is Partial<Env> & { WORKSPACE_BRIDGE: DurableObjectNamespace } {
-  return Boolean(!isDevRuntime() && env?.WORKSPACE_BRIDGE && typeof env.WORKSPACE_BRIDGE.idFromName === 'function');
+  return Boolean(isWorkersRuntime() && env?.WORKSPACE_BRIDGE && typeof env.WORKSPACE_BRIDGE.idFromName === 'function');
 }
 
 export async function resolvePersistentSecret(

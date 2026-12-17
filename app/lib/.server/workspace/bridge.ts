@@ -21,6 +21,7 @@ export interface BridgeStatus {
   connected: boolean;
   revokedEpoch: number;
   lastSeen: number | null;
+  error?: string;
 }
 
 export interface BridgeRpcMessage {
@@ -75,11 +76,13 @@ function getOrCreateDevWorkspace(workspaceId: string): DevWorkspaceEntry {
   return entry;
 }
 
-function shouldUseDurableObject(
+export function isDurableObjectBridgeActive(
   env?: Partial<Env>,
 ): env is Partial<Env> & { WORKSPACE_BRIDGE: DurableObjectNamespace } {
   return Boolean(
-    !import.meta.env.DEV && env?.WORKSPACE_BRIDGE && typeof env.WORKSPACE_BRIDGE.idFromName === 'function',
+    typeof WebSocketPair !== 'undefined' &&
+    env?.WORKSPACE_BRIDGE &&
+    typeof env.WORKSPACE_BRIDGE.idFromName === 'function',
   );
 }
 
@@ -90,23 +93,50 @@ function getDurableObjectStub(env: Partial<Env> & { WORKSPACE_BRIDGE: DurableObj
 }
 
 export async function getWorkspaceEpoch(env: Partial<Env>, workspaceId: string): Promise<number> {
-  if (shouldUseDurableObject(env)) {
-    const stub = getDurableObjectStub(env, workspaceId);
-    const res = await stub.fetch('https://bridge.internal/status');
-    const data = (await res.json()) as BridgeStatus;
+  if (isDurableObjectBridgeActive(env)) {
+    try {
+      const stub = getDurableObjectStub(env, workspaceId);
+      const res = await stub.fetch('https://bridge.internal/status');
 
-    return data.revokedEpoch ?? 0;
+      if (!res.ok) {
+        return 0;
+      }
+
+      const data = (await res.json()) as BridgeStatus;
+
+      return data.revokedEpoch ?? 0;
+    } catch {
+      return 0;
+    }
   }
 
   return getOrCreateDevWorkspace(workspaceId).epoch;
 }
 
 export async function getWorkspaceStatus(env: Partial<Env>, workspaceId: string): Promise<BridgeStatus> {
-  if (shouldUseDurableObject(env)) {
-    const stub = getDurableObjectStub(env, workspaceId);
-    const res = await stub.fetch('https://bridge.internal/status');
+  if (isDurableObjectBridgeActive(env)) {
+    try {
+      const stub = getDurableObjectStub(env, workspaceId);
+      const res = await stub.fetch('https://bridge.internal/status');
 
-    return (await res.json()) as BridgeStatus;
+      if (!res.ok) {
+        return {
+          connected: false,
+          revokedEpoch: 0,
+          lastSeen: null,
+          error: `Workspace bridge returned HTTP ${res.status}`,
+        };
+      }
+
+      return (await res.json()) as BridgeStatus;
+    } catch (error) {
+      return {
+        connected: false,
+        revokedEpoch: 0,
+        lastSeen: null,
+        error: error instanceof Error ? error.message : 'Workspace Durable Object unavailable.',
+      };
+    }
   }
 
   const entry = getOrCreateDevWorkspace(workspaceId);
@@ -123,15 +153,23 @@ export async function revokeWorkspaceTokens(
   workspaceId: string,
   closeSession = false,
 ): Promise<{ revokedEpoch: number }> {
-  if (shouldUseDurableObject(env)) {
-    const stub = getDurableObjectStub(env, workspaceId);
-    const res = await stub.fetch('https://bridge.internal/revoke', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ closeSession }),
-    });
+  if (isDurableObjectBridgeActive(env)) {
+    try {
+      const stub = getDurableObjectStub(env, workspaceId);
+      const res = await stub.fetch('https://bridge.internal/revoke', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ closeSession }),
+      });
 
-    return (await res.json()) as { revokedEpoch: number };
+      if (res.ok) {
+        return (await res.json()) as { revokedEpoch: number };
+      }
+    } catch {
+      // fall through
+    }
+
+    return { revokedEpoch: 0 };
   }
 
   const entry = getOrCreateDevWorkspace(workspaceId);
@@ -158,20 +196,28 @@ export async function dispatchWorkspaceCommand<T = unknown>(
   payload: unknown,
   timeoutMs = 30000,
 ): Promise<BridgeCommandResult<T>> {
-  if (shouldUseDurableObject(env)) {
-    const stub = getDurableObjectStub(env, workspaceId);
-    const res = await stub.fetch('https://bridge.internal/command', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ epoch: tokenEpoch, action, payload, timeoutMs }),
-    });
+  if (isDurableObjectBridgeActive(env)) {
+    try {
+      const stub = getDurableObjectStub(env, workspaceId);
+      const res = await stub.fetch('https://bridge.internal/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ epoch: tokenEpoch, action, payload, timeoutMs }),
+      });
 
-    const data = (await res.json()) as BridgeCommandResult<T>;
+      const data = (await res.json()) as BridgeCommandResult<T>;
 
-    return {
-      ...data,
-      status: res.status,
-    };
+      return {
+        ...data,
+        status: res.status,
+      };
+    } catch (error) {
+      return {
+        ok: false,
+        status: 503,
+        error: error instanceof Error ? error.message : 'Workspace bridge Durable Object failed.',
+      };
+    }
   }
 
   const entry = getOrCreateDevWorkspace(workspaceId);
@@ -261,12 +307,21 @@ export function appendDevTerminalBuffer(workspaceId: string, chunk: string) {
 }
 
 export async function readBufferedTerminalOutput(env: Partial<Env>, workspaceId: string): Promise<string> {
-  if (shouldUseDurableObject(env)) {
-    const stub = getDurableObjectStub(env, workspaceId);
-    const res = await stub.fetch('https://bridge.internal/terminal');
-    const data = (await res.json()) as { output?: string };
+  if (isDurableObjectBridgeActive(env)) {
+    try {
+      const stub = getDurableObjectStub(env, workspaceId);
+      const res = await stub.fetch('https://bridge.internal/terminal');
 
-    return data.output ?? '';
+      if (!res.ok) {
+        return '';
+      }
+
+      const data = (await res.json()) as { output?: string };
+
+      return data.output ?? '';
+    } catch {
+      return '';
+    }
   }
 
   return getOrCreateDevWorkspace(workspaceId).terminalBuffer;

@@ -3,6 +3,7 @@ import { map } from 'nanostores';
 export interface WorkspaceBridgeState {
   authenticated: boolean;
   connected: boolean;
+  supportsWebSocket: boolean;
   bridgeMode: 'websocket' | 'sse' | 'disconnected';
   workspaceId: string | null;
   wsTicket: string | null;
@@ -16,6 +17,7 @@ const MAX_TERMINAL_HISTORY = 65536;
 export const workspaceBridgeStore = map<WorkspaceBridgeState>({
   authenticated: false,
   connected: false,
+  supportsWebSocket: false,
   bridgeMode: 'disconnected',
   workspaceId: null,
   wsTicket: null,

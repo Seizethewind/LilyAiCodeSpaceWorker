@@ -55,7 +55,7 @@ export class WorkspaceBridgeDO {
       return null;
     }
 
-    return sockets.find((ws) => ws.readyState === WebSocket.OPEN) ?? sockets[0] ?? null;
+    return sockets.find((ws) => ws.readyState === 1) ?? sockets[0] ?? null;
   }
 
   #failPendingIfDisconnected() {
@@ -117,14 +117,35 @@ export class WorkspaceBridgeDO {
   }
 
   async webSocketClose(): Promise<void> {
-    this.#failPendingIfDisconnected();
+    try {
+      this.#failPendingIfDisconnected();
+    } catch {
+      // ignore cleanup errors on socket close
+    }
   }
 
   async webSocketError(): Promise<void> {
-    this.#failPendingIfDisconnected();
+    try {
+      this.#failPendingIfDisconnected();
+    } catch {
+      // ignore cleanup errors on socket error
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
+    try {
+      return await this.#handleFetch(request);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Durable Object error';
+
+      return new Response(JSON.stringify({ ok: false, error: message }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+  }
+
+  async #handleFetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
     if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
@@ -294,15 +315,24 @@ export default {
           return new Response('Unauthorized', { status: 401 });
         }
 
-        const stub = env.WORKSPACE_BRIDGE.get(env.WORKSPACE_BRIDGE.idFromName(session.workspaceId));
-        const statusRes = await stub.fetch('https://bridge.internal/status');
-        const statusData = (await statusRes.json()) as { revokedEpoch?: number };
+        try {
+          const stub = env.WORKSPACE_BRIDGE.get(env.WORKSPACE_BRIDGE.idFromName(session.workspaceId));
+          const statusRes = await stub.fetch('https://bridge.internal/status');
 
-        if (session.epoch < (statusData.revokedEpoch ?? 0)) {
-          return new Response('Session revoked', { status: 401 });
+          if (statusRes.ok) {
+            const statusData = (await statusRes.json()) as { revokedEpoch?: number };
+
+            if (session.epoch < (statusData.revokedEpoch ?? 0)) {
+              return new Response('Session revoked', { status: 401 });
+            }
+          }
+
+          return await stub.fetch(request);
+        } catch (error) {
+          console.error('WebSocket DO upgrade failed:', error);
+
+          return new Response('Workspace bridge temporarily unavailable', { status: 503 });
         }
-
-        return stub.fetch(request);
       }
 
       const loadContext = {

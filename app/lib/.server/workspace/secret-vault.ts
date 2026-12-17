@@ -66,6 +66,8 @@ export async function resolvePersistentSecret(
   }
 
   if (hasDurableObjectVault(env)) {
+    let reason = 'the vault returned an empty secret';
+
     try {
       const stub = env.WORKSPACE_BRIDGE.get(env.WORKSPACE_BRIDGE.idFromName(SYSTEM_VAULT_ID));
       const res = await stub.fetch('https://bridge.internal/secret/ensure', {
@@ -81,12 +83,32 @@ export async function resolvePersistentSecret(
           cache.set(targetName, data.value.trim());
           return data.value.trim();
         }
+      } else {
+        reason = `the vault responded with HTTP ${res.status}`;
       }
-    } catch {
-      // fall through to isolate-level CSPRNG fallback
+    } catch (error) {
+      reason = error instanceof Error ? error.message : String(error);
     }
+
+    /*
+     * Fail closed. Previously this fell through to a random per-isolate secret, which is
+     * cached for the life of the isolate. Tokens (sessions, WebSocket tickets) signed by one
+     * isolate then fail verification in any other isolate, which shows up as an intermittent
+     * handshake failure with no error. Throwing makes the real cause visible in logs and in the
+     * `bridgeWarning` field returned by /api/auth/status.
+     */
+    console.error(`[workspace] Cannot resolve ${targetName}: ${reason}`);
+
+    throw new Error(
+      `${targetName} is not configured and the secret vault is unreachable (${reason}). ` +
+        `Set it with: wrangler secret put ${targetName}`,
+    );
   }
 
+  /*
+   * No Durable Object binding (local dev, single process): a random in-memory secret is fine here
+   * because there is only one isolate to share it.
+   */
   const generated = generateSecretToken();
   cache.set(targetName, generated);
 

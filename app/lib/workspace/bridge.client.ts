@@ -19,7 +19,7 @@ import {
 const logger = createScopedLogger('WorkspaceBridge');
 
 interface RpcRequest {
-  type: 'rpc' | 'ping';
+  type: 'rpc' | 'ping' | 'pong';
   requestId?: string;
   action?: string;
   payload?: Record<string, unknown>;
@@ -29,6 +29,7 @@ let activeWs: WebSocket | null = null;
 let activeEventSource: EventSource | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let pingTimer: ReturnType<typeof setInterval> | null = null;
+let pongTimer: ReturnType<typeof setTimeout> | null = null;
 let isRunning = false;
 let reconnectAttempts = 0;
 
@@ -287,6 +288,11 @@ function cleanupTransport() {
     pingTimer = null;
   }
 
+  if (pongTimer) {
+    clearTimeout(pongTimer);
+    pongTimer = null;
+  }
+
   if (activeWs) {
     try {
       activeWs.close();
@@ -378,6 +384,16 @@ function connectWebSocket() {
 
     try {
       const msg = JSON.parse(event.data) as RpcRequest;
+
+      if (msg.type === 'pong') {
+        if (pongTimer) {
+          clearTimeout(pongTimer);
+          pongTimer = null;
+        }
+
+        return;
+      }
+
       handleIncomingRpc(msg);
     } catch {
       // ignore non-JSON pong/keepalive
@@ -433,6 +449,41 @@ export function startWorkspaceBridge(forceRestart = false) {
   isRunning = true;
   reconnectAttempts = 0;
   connectTransport();
+}
+
+export function isWorkspaceBridgeConnected(): boolean {
+  if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+    return true;
+  }
+
+  return Boolean(activeEventSource && activeEventSource.readyState === EventSource.OPEN);
+}
+
+export function probeWorkspaceBridge() {
+  if (!isRunning) {
+    return;
+  }
+
+  if (activeWs && activeWs.readyState === WebSocket.OPEN) {
+    if (!pongTimer) {
+      pongTimer = setTimeout(() => {
+        pongTimer = null;
+        startWorkspaceBridge(true);
+      }, 3000);
+    }
+
+    try {
+      activeWs.send(JSON.stringify({ type: 'ping' }));
+    } catch {
+      startWorkspaceBridge(true);
+    }
+
+    return;
+  }
+
+  if (!activeWs && !activeEventSource) {
+    startWorkspaceBridge(true);
+  }
 }
 
 export function stopWorkspaceBridge() {

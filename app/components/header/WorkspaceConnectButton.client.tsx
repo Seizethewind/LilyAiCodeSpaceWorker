@@ -3,7 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { Dialog, DialogButton, DialogDescription, DialogRoot, DialogTitle } from '~/components/ui/Dialog';
 import { workspaceBridgeStore } from '~/lib/stores/workspaceBridge';
-import { startWorkspaceBridge, stopWorkspaceBridge } from '~/lib/workspace/bridge.client';
+import {
+  isWorkspaceBridgeConnected,
+  probeWorkspaceBridge,
+  startWorkspaceBridge,
+  stopWorkspaceBridge,
+} from '~/lib/workspace/bridge.client';
 import { classNames } from '~/utils/classNames';
 import { GitHubPanel } from './GitHubPanel.client';
 import { McpConfigCard } from './McpConfigCard.client';
@@ -38,6 +43,7 @@ export function WorkspaceConnectButton() {
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [selectedScopes, setSelectedScopes] = useState<ScopeId[]>(WORKSPACE_SCOPES.map((s) => s.id));
   const [externalCallbackUrl, setExternalCallbackUrl] = useState('');
+  const [customWorkspaceId, setCustomWorkspaceId] = useState('');
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
   const previousWorkspaceRef = useRef<string | null>(null);
 
@@ -65,7 +71,8 @@ export function WorkspaceConnectButton() {
       }
 
       if (data.authenticated) {
-        startWorkspaceBridge(workspaceChanged);
+        const needsRestart = workspaceChanged || !data.connected || !isWorkspaceBridgeConnected();
+        startWorkspaceBridge(needsRestart);
 
         if (consumeHandoff) {
           const tokenRes = await fetch('/api/auth/token', {
@@ -98,13 +105,19 @@ export function WorkspaceConnectButton() {
     refreshStatus(false);
 
     const handleFocus = () => {
+      probeWorkspaceBridge();
       refreshStatus(false);
     };
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
+        probeWorkspaceBridge();
         refreshStatus(false);
       }
+    };
+
+    const handleOnline = () => {
+      refreshStatus(false);
     };
 
     const handleStorage = (event: StorageEvent) => {
@@ -126,11 +139,13 @@ export function WorkspaceConnectButton() {
     }
 
     window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleOnline);
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('storage', handleStorage);
 
     return () => {
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnline);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('storage', handleStorage);
 
@@ -164,6 +179,7 @@ export function WorkspaceConnectButton() {
         body: JSON.stringify({
           scopes: selectedScopes,
           callbackUrl: externalCallbackUrl.trim() || undefined,
+          workspaceId: customWorkspaceId.trim() || undefined,
         }),
       });
 
@@ -383,6 +399,7 @@ export function WorkspaceConnectButton() {
                     {bridgeState.authenticated ? (
                       <McpConfigCard
                         apiBaseUrl={displayApiBaseUrl}
+                        workspaceId={bridgeState.workspaceId}
                         issuedToken={issuedToken}
                         onEnsureToken={handleMintToken}
                       />
@@ -438,6 +455,21 @@ export function WorkspaceConnectButton() {
                               className="w-full px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-2 border border-bolt-elements-borderColor text-xs text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary"
                             />
                           </div>
+
+                          {!bridgeState.authenticated && (
+                            <div className="space-y-1">
+                              <div className="text-[11px] font-medium text-bolt-elements-textSecondary">
+                                Optional Workspace ID (match LilyAI)
+                              </div>
+                              <input
+                                type="text"
+                                placeholder="Leave blank to auto-generate"
+                                value={customWorkspaceId}
+                                onChange={(event) => setCustomWorkspaceId(event.target.value)}
+                                className="w-full px-2.5 py-1.5 rounded bg-bolt-elements-background-depth-2 border border-bolt-elements-borderColor text-xs font-mono text-bolt-elements-textPrimary placeholder:text-bolt-elements-textTertiary"
+                              />
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

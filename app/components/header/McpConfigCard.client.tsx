@@ -4,13 +4,14 @@ import { DialogButton } from '~/components/ui/Dialog';
 
 interface McpConfigCardProps {
   apiBaseUrl: string;
+  workspaceId?: string | null;
   issuedToken: string | null;
   onEnsureToken: () => Promise<string | null>;
 }
 
-type CopyField = 'config' | 'mcpUrl' | 'token' | 'oauthUrl';
+type CopyField = 'config' | 'mcpUrl' | 'token' | 'oauthUrl' | 'workspaceId';
 
-export function McpConfigCard({ apiBaseUrl, issuedToken, onEnsureToken }: McpConfigCardProps) {
+export function McpConfigCard({ apiBaseUrl, workspaceId, issuedToken, onEnsureToken }: McpConfigCardProps) {
   const [copiedField, setCopiedField] = useState<CopyField | null>(null);
   const [preparing, setPreparing] = useState(false);
 
@@ -154,6 +155,21 @@ export function McpConfigCard({ apiBaseUrl, issuedToken, onEnsureToken }: McpCon
             {copiedField === 'token' ? 'Copied' : 'Copy'}
           </DialogButton>
         </div>
+
+        {workspaceId && (
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-bolt-elements-textSecondary w-16 shrink-0">Space ID</span>
+            <input
+              type="text"
+              readOnly
+              value={workspaceId}
+              className="flex-1 min-w-0 px-2 py-1 rounded bg-bolt-elements-background-depth-2 border border-bolt-elements-borderColor text-[11px] font-mono text-bolt-elements-textPrimary"
+            />
+            <DialogButton type="secondary" onClick={() => copyPlain(workspaceId, 'workspaceId')}>
+              {copiedField === 'workspaceId' ? 'Copied' : 'Copy'}
+            </DialogButton>
+          </div>
+        )}
       </div>
     </div>
   );
